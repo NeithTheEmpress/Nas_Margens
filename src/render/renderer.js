@@ -1955,8 +1955,8 @@ export class Renderer {
     const rInner = Math.max(
       1.0,
       CONSTANTS.EXP_CORNER_SHIFT -
-        (isBorder ? CONSTANTS.BORDER_WIDTH : 0) -
-        extra,
+      (isBorder ? CONSTANTS.BORDER_WIDTH : 0) -
+      extra,
     );
     const rOuter =
       CONSTANTS.EXP_CORNER_SHIFT +
@@ -2542,14 +2542,14 @@ export class Renderer {
           return {
             vs:
               vC &&
-              vC.seg.hasBikeway &&
-              vC.seg.bikeSide * -vC.seg.ud === sx
+                vC.seg.hasBikeway &&
+                vC.seg.bikeSide * -vC.seg.ud === sx
                 ? CONSTANTS.BIKE_MARGIN_SHIFT
                 : 0,
             hs:
               hC &&
-              hC.seg.hasBikeway &&
-              hC.seg.bikeSide * hC.seg.us === sy
+                hC.seg.hasBikeway &&
+                hC.seg.bikeSide * hC.seg.us === sy
                 ? CONSTANTS.BIKE_MARGIN_SHIFT
                 : 0,
           };
@@ -5286,9 +5286,9 @@ export class Renderer {
           : node.kind === "EXIT_RAMP"
             ? "#22d3ee"
             : node.kind.startsWith("EXP") ||
-                node.kind === "CORNER_90" ||
-                node.kind === "CROSS_4" ||
-                node.kind === "MAIN_T"
+              node.kind === "CORNER_90" ||
+              node.kind === "CROSS_4" ||
+              node.kind === "MAIN_T"
               ? ROAD_IDENTITY.EXPRESSWAY.node
               : "#fb923c";
       ctx.beginPath();
@@ -5648,28 +5648,46 @@ export class Renderer {
       ctx.restore();
     }
 
-    // Sombra suave centralizada exatamente sob os pés (reage sutilmente à altura da pelve no passo)
-    const pelvisZNorm = show3DModel && p.anim && p.anim.pose ? p.anim.pose.pelvisZ || 0 : 0;
+    // Sombra suave sob os pés (ou alongada ao longo do corpo quando deitada no chão)
+    const pose = p.anim && p.anim.pose ? p.anim.pose : null;
+    const pelvisZNorm = show3DModel && pose ? pose.pelvisZ || 0 : 0;
+    const prone = show3DModel && pose ? Math.max(0, Math.min(1, pose.prone || 0)) : 0;
     const shadowLiftScale = Math.max(0.84, Math.min(1.08, 1 - pelvisZNorm * 1.4));
+
     ctx.fillStyle = show3DModel
       ? "rgba(0, 0, 0, 0.22)"
       : "rgba(0, 0, 0, 0.36)";
     ctx.beginPath();
-    ctx.ellipse(
-      0,
-      0.02,
-      show3DModel ? 0.24 * shadowLiftScale : r * 0.85,
-      show3DModel ? 0.15 * shadowLiftScale : r * 0.62,
-      0,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
+    if (show3DModel && prone > 0.05) {
+      ctx.save();
+      ctx.rotate(p.angle);
+      ctx.ellipse(
+        0.04 * prone,
+        0.06 * prone,
+        0.24 + prone * 0.44,
+        0.15 + prone * 0.14,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.restore();
+    } else {
+      ctx.ellipse(
+        0,
+        0.02,
+        show3DModel ? 0.24 * shadowLiftScale : r * 0.85,
+        show3DModel ? 0.15 * shadowLiftScale : r * 0.62,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    }
 
     if (show3DModel && this.playerModel) {
       this.playerModel.render(ctx, p, scale);
     } else {
-      // Fallback de pino legível para zoom muito distante do mapa
       const zScale = r / 0.48;
       const zHead = 1.72 * zScale;
       const hx = PERSPECTIVE.EXT_X * zHead;
@@ -5858,9 +5876,9 @@ export class Renderer {
         const tw = isH
           ? { x: this.config.busTerminal.s, y: this.config.busTerminal.d }
           : {
-              x: this.config.busTerminal.d,
-              y: this.config.busTerminal.s,
-            };
+            x: this.config.busTerminal.d,
+            y: this.config.busTerminal.s,
+          };
         cctx.fillStyle = "#fbbf24";
         cctx.fillRect(
           cx + tw.x * mToRadarPx - 2.5,

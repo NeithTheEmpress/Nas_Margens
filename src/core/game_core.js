@@ -104,6 +104,12 @@ export class GameCore {
     this.player = new PlayerPoint();
     this.camera = new Camera2D();
 
+    this.pointer = {
+      clientX: this.width * 0.5,
+      clientY: this.height * 0.5,
+      active: false,
+    };
+
     this.setupResize();
     this.terminal = new CommandTerminal(this, this.console);
     this.leftCtrlPressed = false;
@@ -450,7 +456,7 @@ export class GameCore {
     this.player.keys.clear();
     this.leftCtrlPressed = false;
     if (this.audio && this.audio.ctx && this.audio.ctx.state === "running") {
-      this.audio.ctx.suspend().catch(() => {});
+      this.audio.ctx.suspend().catch(() => { });
     }
     document.body.dataset.state = "paused";
     this.syncPauseModalDOM();
@@ -467,7 +473,7 @@ export class GameCore {
     this.modeState = nextState;
     this.timeScale = restoredTimeScale;
     if (this.audio && this.audio.ctx && this.audio.ctx.state === "suspended") {
-      this.audio.ctx.resume().catch(() => {});
+      this.audio.ctx.resume().catch(() => { });
     }
     document.body.dataset.state = "playing";
     this.syncPauseModalDOM();
@@ -492,7 +498,7 @@ export class GameCore {
     this.player.keys.clear();
     this.leftCtrlPressed = false;
     if (this.audio && this.audio.ctx && this.audio.ctx.state === "suspended") {
-      this.audio.ctx.resume().catch(() => {});
+      this.audio.ctx.resume().catch(() => { });
     }
 
     this.setDebugEnabled(restoreDebug);
@@ -742,6 +748,14 @@ export class GameCore {
   fixedUpdate(fixedDt) {
     if (this.modeState.isPaused) return;
 
+    if (this.pointer && this.pointer.active && this.canvas) {
+      const worldPt = this.screenToWorld(
+        this.pointer.clientX,
+        this.pointer.clientY,
+      );
+      this.player.setLookTarget(worldPt.x, worldPt.y, true);
+    }
+
     this.player.update(
       fixedDt,
       this.camera.zoom,
@@ -849,6 +863,12 @@ export class GameCore {
   }
 
   _bindSharedInputHygiene() {
+    window.addEventListener("mousemove", (e) => {
+      this.pointer.clientX = e.clientX;
+      this.pointer.clientY = e.clientY;
+      this.pointer.active = true;
+    });
+
     window.addEventListener("pointerdown", () => {
       if (this.audio && !this.audio.isUnlocked) {
         this.audio.unlock();
@@ -878,7 +898,6 @@ export class GameCore {
   }
 
   bindEvents() {
-    // Eventos dedicados ao modo normal de jogo / preview da simulação (HUD limpa)
     window.addEventListener("keydown", (e) => {
       if (
         !this.isGameActive ||

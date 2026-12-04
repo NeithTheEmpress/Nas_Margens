@@ -1,3 +1,4 @@
+
 import { PERSPECTIVE } from "../core/perspective.js";
 
 export class PlayerModel3DRenderer {
@@ -18,36 +19,6 @@ export class PlayerModel3DRenderer {
         finalZ * PERSPECTIVE.SIN_PITCH,
       gDepth: wx * PERSPECTIVE.SIN_YAW + wy * PERSPECTIVE.COS_YAW,
     };
-  }
-
-  _projectTorsoRim(
-    fwdDepth,
-    backDepth,
-    latRadius,
-    z,
-    sideDir,
-    rightFwd,
-    rightLat,
-    cosA,
-    sinA,
-    hipSwayLat,
-    bounceZ,
-  ) {
-    const dirFwd = sideDir * rightFwd;
-    const dirLat = sideDir * rightLat;
-    const activeFwd = dirFwd >= 0 ? fwdDepth : backDepth;
-    const denom = Math.hypot(activeFwd * dirFwd, latRadius * dirLat) || 1;
-    const fwd = (activeFwd * activeFwd * dirFwd) / denom;
-    const lat = (latRadius * latRadius * dirLat) / denom;
-    return this._projectLocal(
-      fwd,
-      lat,
-      z,
-      cosA,
-      sinA,
-      hipSwayLat,
-      bounceZ,
-    );
   }
 
   _lerpPt(a, b, t) {
@@ -82,6 +53,7 @@ export class PlayerModel3DRenderer {
     rightFwd,
     rightLat,
     strokeW,
+    prone = 0,
   ) {
     const zHipTop = props.zPelvis + 0.016 * props.hScale;
     const latR = rTopLat;
@@ -104,8 +76,30 @@ export class PlayerModel3DRenderer {
       };
     };
 
-    const topL = projectRimOffset(-1);
-    const topR = projectRimOffset(1);
+    let topL = projectRimOffset(-1);
+    let topR = projectRimOffset(1);
+
+    if (prone > 0.05) {
+      const thighAxis = this._perp(hipP, kneeP);
+      const rProneTop = Math.max(rTopLat * 1.18, rKnee * 1.45);
+      const pTopL = {
+        u: hipP.u - thighAxis.nx * rProneTop,
+        v: hipP.v - thighAxis.ny * rProneTop,
+      };
+      const pTopR = {
+        u: hipP.u + thighAxis.nx * rProneTop,
+        v: hipP.v + thighAxis.ny * rProneTop,
+      };
+      const blend = Math.min(1, prone * 1.2);
+      topL = {
+        u: topL.u + (pTopL.u - topL.u) * blend,
+        v: topL.v + (pTopL.v - topL.v) * blend,
+      };
+      topR = {
+        u: topR.u + (pTopR.u - topR.u) * blend,
+        v: topR.v + (pTopR.v - topR.v) * blend,
+      };
+    }
 
     const midTopU = (topL.u + topR.u) * 0.5;
     const midTopV = (topL.v + topR.v) * 0.5;
@@ -433,24 +427,28 @@ export class PlayerModel3DRenderer {
     facingCam,
     pal,
     strokeW,
+    prone = 0,
   ) {
     const { shL, shR, chL, chR, buL, buR, waL, waR, hiL, hiR } = rims;
 
+    // Vetor de coluna em tela: funciona tanto em pé quanto deitada no chão
+    const sp = this._perp(chestCenterP, neckTopP);
+
     const nTopL = {
-      u: neckTopP.u - props.neckR * 0.88,
-      v: neckTopP.v - props.neckR * 0.45,
+      u: neckTopP.u - sp.nx * props.neckR * 0.88 + sp.ux * props.neckR * 0.45,
+      v: neckTopP.v - sp.ny * props.neckR * 0.88 + sp.uy * props.neckR * 0.45,
     };
     const nTopR = {
-      u: neckTopP.u + props.neckR * 0.88,
-      v: neckTopP.v - props.neckR * 0.45,
+      u: neckTopP.u + sp.nx * props.neckR * 0.88 + sp.ux * props.neckR * 0.45,
+      v: neckTopP.v + sp.ny * props.neckR * 0.88 + sp.uy * props.neckR * 0.45,
     };
     const nBaseL = {
-      u: neckBaseP.u - props.neckR * 0.98,
-      v: neckBaseP.v,
+      u: neckBaseP.u - sp.nx * props.neckR * 0.98,
+      v: neckBaseP.v - sp.ny * props.neckR * 0.98,
     };
     const nBaseR = {
-      u: neckBaseP.u + props.neckR * 0.98,
-      v: neckBaseP.v,
+      u: neckBaseP.u + sp.nx * props.neckR * 0.98,
+      v: neckBaseP.v + sp.ny * props.neckR * 0.98,
     };
     const shNeckMidL = {
       u: (nBaseL.u + shL.u) * 0.5,
@@ -461,13 +459,18 @@ export class PlayerModel3DRenderer {
       v: (nBaseR.v + shR.v) * 0.5,
     };
 
+    const hipCenterU = (hiL.u + hiR.u) * 0.5;
+    const hipCenterV = (hiL.v + hiR.v) * 0.5;
+    const cDist =
+      (crotchP.u - hipCenterU) * sp.ux + (crotchP.v - hipCenterV) * sp.uy;
+
     const hipJoinL = {
-      u: hiL.u * 0.94 + crotchP.u * 0.06,
-      v: crotchP.v - 0.008,
+      u: hiL.u * 0.94 + crotchP.u * 0.06 + sp.ux * (cDist * 0.82),
+      v: hiL.v * 0.94 + crotchP.v * 0.06 + sp.uy * (cDist * 0.82),
     };
     const hipJoinR = {
-      u: hiR.u * 0.94 + crotchP.u * 0.06,
-      v: crotchP.v - 0.008,
+      u: hiR.u * 0.94 + crotchP.u * 0.06 + sp.ux * (cDist * 0.82),
+      v: hiR.v * 0.94 + crotchP.v * 0.06 + sp.uy * (cDist * 0.82),
     };
 
     const buildPath = () => {
@@ -488,26 +491,26 @@ export class PlayerModel3DRenderer {
       );
       ctx.quadraticCurveTo(buL.u, (buL.v + waL.v) * 0.52, waL.u, waL.v);
       ctx.quadraticCurveTo(
-        hiL.u,
-        (waL.v + hiL.v) * 0.5 + 0.02,
+        (waL.u + hiL.u) * 0.35 + hiL.u * 0.65,
+        (waL.v + hiL.v) * 0.5 - sp.uy * 0.02,
         hipJoinL.u,
         hipJoinL.v,
       );
       ctx.quadraticCurveTo(
         (hipJoinL.u + crotchP.u) * 0.5,
-        crotchP.v + 0.005,
+        (hipJoinL.v + crotchP.v) * 0.5 - sp.uy * 0.004,
         crotchP.u,
         crotchP.v,
       );
       ctx.quadraticCurveTo(
         (hipJoinR.u + crotchP.u) * 0.5,
-        crotchP.v + 0.005,
+        (hipJoinR.v + crotchP.v) * 0.5 - sp.uy * 0.004,
         hipJoinR.u,
         hipJoinR.v,
       );
       ctx.quadraticCurveTo(
-        hiR.u,
-        (waR.v + hiR.v) * 0.5 + 0.02,
+        (waR.u + hiR.u) * 0.35 + hiR.u * 0.65,
+        (waR.v + hiR.v) * 0.5 - sp.uy * 0.02,
         waR.u,
         waR.v,
       );
@@ -535,18 +538,24 @@ export class PlayerModel3DRenderer {
     ctx.globalAlpha = 0.5;
     ctx.beginPath();
     ctx.moveTo(
-      neckTopP.u + props.neckR * 0.35,
-      neckTopP.v - props.neckR * 0.6,
+      neckTopP.u + sp.nx * props.neckR * 0.35 + sp.ux * props.neckR * 0.6,
+      neckTopP.v + sp.ny * props.neckR * 0.35 + sp.uy * props.neckR * 0.6,
     );
-    ctx.lineTo(shR.u * 0.55 + neckBaseP.u * 0.45, chR.v);
+    ctx.lineTo(
+      shR.u * 0.55 + neckBaseP.u * 0.45,
+      chR.v * 0.55 + chR.v * 0.45,
+    );
     ctx.quadraticCurveTo(
       waR.u * 0.65 + neckBaseP.u * 0.35,
-      waR.v,
-      hipJoinR.u * 0.65 + crotchP.u * 0.35,
-      crotchP.v + 0.04,
+      waR.v * 0.65 + (waL.v + waR.v) * 0.175,
+      hipJoinR.u * 0.65 + crotchP.u * 0.35 - sp.ux * 0.04,
+      hipJoinR.v * 0.65 + crotchP.v * 0.35 - sp.uy * 0.04,
     );
-    ctx.lineTo(hiR.u + 0.08, crotchP.v + 0.04);
-    ctx.lineTo(shR.u + 0.08, neckTopP.v - props.neckR);
+    ctx.lineTo(hiR.u + sp.nx * 0.08 - sp.ux * 0.04, hiR.v + sp.ny * 0.08 - sp.uy * 0.04);
+    ctx.lineTo(
+      shR.u + sp.nx * 0.08 + sp.ux * props.neckR,
+      shR.v + sp.ny * 0.08 + sp.uy * props.neckR,
+    );
     ctx.closePath();
     ctx.fill();
 
@@ -554,17 +563,18 @@ export class PlayerModel3DRenderer {
     ctx.globalAlpha = 0.16;
     ctx.beginPath();
     ctx.ellipse(
-      neckBaseP.u,
-      neckBaseP.v - props.neckR * 0.25,
+      neckBaseP.u + sp.ux * props.neckR * 0.25,
+      neckBaseP.v + sp.uy * props.neckR * 0.25,
       props.neckR * 1.1,
       props.neckR * 0.5,
-      0,
+      Math.atan2(sp.ny, sp.nx),
       0,
       Math.PI * 2,
     );
     ctx.fill();
 
-    if (props.bustActive && facingCam > -0.15) {
+    const showFrontChest = prone < 0.45;
+    if (showFrontChest && props.bustActive && facingCam > -0.15) {
       const frontArcFade = Math.max(
         0,
         Math.min(1, (facingCam - 0.12) / 0.42),
@@ -576,9 +586,10 @@ export class PlayerModel3DRenderer {
       const drawBustAndNipple = (bp, np) => {
         const relDepth = bp.gDepth - chestCenterP.gDepth;
         if (relDepth <= 0.004) return;
-        const visAlpha = Math.min(1, relDepth / 0.035);
+        const visAlpha =
+          Math.min(1, relDepth / 0.035) * (1 - prone * 2.0);
 
-        if (frontArcFade > 0.02) {
+        if (frontArcFade > 0.02 && visAlpha > 0.01) {
           ctx.globalAlpha = visAlpha * frontArcFade * 0.52;
           ctx.strokeStyle = pal.deepShadow;
           ctx.lineWidth = Math.max(
@@ -599,7 +610,7 @@ export class PlayerModel3DRenderer {
           ctx.stroke();
         }
 
-        if (props.showNipples) {
+        if (props.showNipples && visAlpha > 0.01) {
           const nRel = np.gDepth - chestCenterP.gDepth;
           if (nRel > 0.008) {
             const foreshorten = Math.max(
@@ -634,14 +645,14 @@ export class PlayerModel3DRenderer {
 
       drawBustAndNipple(bustLP, nippleLP);
       drawBustAndNipple(bustRP, nippleRP);
-    } else if (props.showNipples && facingCam > -0.1) {
+    } else if (showFrontChest && props.showNipples && facingCam > -0.1) {
       const foreshorten = Math.max(
         0.22,
         Math.min(1, 0.22 + Math.max(0, facingCam) * 0.78),
       );
       for (const np of [nippleLP, nippleRP]) {
         if (np.gDepth - chestCenterP.gDepth <= 0.008) continue;
-        ctx.globalAlpha = 0.65;
+        ctx.globalAlpha = 0.65 * (1 - prone * 2.0);
         ctx.fillStyle = pal.shadow;
         ctx.beginPath();
         ctx.ellipse(
@@ -694,8 +705,8 @@ export class PlayerModel3DRenderer {
       );
       ctx.quadraticCurveTo(buL.u, (buL.v + waL.v) * 0.52, waL.u, waL.v);
       ctx.quadraticCurveTo(
-        hiL.u,
-        (waL.v + hiL.v) * 0.5 + 0.02,
+        (waL.u + hiL.u) * 0.35 + hiL.u * 0.65,
+        (waL.v + hiL.v) * 0.5 - sp.uy * 0.02,
         hipJoinL.u,
         hipJoinL.v,
       );
@@ -716,8 +727,8 @@ export class PlayerModel3DRenderer {
       );
       ctx.quadraticCurveTo(buR.u, (buR.v + waR.v) * 0.52, waR.u, waR.v);
       ctx.quadraticCurveTo(
-        hiR.u,
-        (waR.v + hiR.v) * 0.5 + 0.02,
+        (waR.u + hiR.u) * 0.35 + hiR.u * 0.65,
+        (waR.v + hiR.v) * 0.5 - sp.uy * 0.02,
         hipJoinR.u,
         hipJoinR.v,
       );
@@ -725,95 +736,101 @@ export class PlayerModel3DRenderer {
 
       const frontFactor = Math.abs(facingCam);
       if (
+        prone < 0.4 &&
         frontFactor > 0.25 &&
         (!props.showPelvicAnatomy || facingCam <= -0.15)
       ) {
         ctx.save();
         ctx.globalAlpha = Math.min(1, (frontFactor - 0.25) / 0.45);
         ctx.beginPath();
-        ctx.moveTo(crotchP.u - props.hipHalfW * 0.22, crotchP.v - 0.008);
+        ctx.moveTo(
+          crotchP.u - sp.nx * props.hipHalfW * 0.22 + sp.ux * 0.008,
+          crotchP.v - sp.ny * props.hipHalfW * 0.22 + sp.uy * 0.008,
+        );
         ctx.quadraticCurveTo(
-          crotchP.u,
-          crotchP.v + 0.006,
-          crotchP.u + props.hipHalfW * 0.22,
-          crotchP.v - 0.008,
+          crotchP.u - sp.ux * 0.006,
+          crotchP.v - sp.uy * 0.006,
+          crotchP.u + sp.nx * props.hipHalfW * 0.22 + sp.ux * 0.008,
+          crotchP.v + sp.ny * props.hipHalfW * 0.22 + sp.uy * 0.008,
         );
         ctx.stroke();
         ctx.restore();
       }
     }
 
-    if (props.showPelvicAnatomy && facingCam > -0.12) {
-      const vis = Math.min(1, (facingCam + 0.12) * 3.0);
-      const tRad = props.pelvicR * 0.9;
-      ctx.save();
-      ctx.globalAlpha = vis;
+    if (showFrontChest && props.showPelvicAnatomy && facingCam > -0.12) {
+      const vis = Math.min(1, (facingCam + 0.12) * 3.0) * (1 - prone * 2.0);
+      if (vis > 0.01) {
+        const tRad = props.pelvicR * 0.9;
+        ctx.save();
+        ctx.globalAlpha = vis;
 
-      const drawTestis = (tp) => {
-        ctx.fillStyle = pal.shadow;
-        ctx.beginPath();
-        ctx.arc(tp.u, tp.v, tRad, 0, Math.PI * 2);
-        ctx.fill();
+        const drawTestis = (tp) => {
+          ctx.fillStyle = pal.shadow;
+          ctx.beginPath();
+          ctx.arc(tp.u, tp.v, tRad, 0, Math.PI * 2);
+          ctx.fill();
 
-        ctx.fillStyle = pal.base;
-        ctx.beginPath();
-        ctx.arc(
-          tp.u - tRad * 0.14,
-          tp.v - tRad * 0.14,
-          tRad * 0.72,
-          0,
-          Math.PI * 2,
+          ctx.fillStyle = pal.base;
+          ctx.beginPath();
+          ctx.arc(
+            tp.u - tRad * 0.14,
+            tp.v - tRad * 0.14,
+            tRad * 0.72,
+            0,
+            Math.PI * 2,
+          );
+          ctx.fill();
+
+          if (strokeW > 0 && pal.outline) {
+            ctx.strokeStyle = pal.outline;
+            ctx.lineWidth = strokeW * 0.72;
+            ctx.beginPath();
+            ctx.arc(tp.u, tp.v, tRad, 0.15 * Math.PI, 0.88 * Math.PI);
+            ctx.stroke();
+          }
+        };
+
+        if (testisLP.gDepth <= testisRP.gDepth) {
+          drawTestis(testisLP);
+          drawTestis(testisRP);
+        } else {
+          drawTestis(testisRP);
+          drawTestis(testisLP);
+        }
+
+        this._drawSmoothLimb(
+          ctx,
+          pelvisBaseP,
+          this._lerpPt(pelvisBaseP, pelvisTipP, 0.5),
+          pelvisTipP,
+          props.pelvicR,
+          props.pelvicR * 0.95,
+          props.pelvicR * 0.86,
+          pal.base,
+          pal.shadow,
+          pal.outline,
+          strokeW * 0.8,
+          true,
+          true,
         );
-        ctx.fill();
 
         if (strokeW > 0 && pal.outline) {
           ctx.strokeStyle = pal.outline;
           ctx.lineWidth = strokeW * 0.72;
           ctx.beginPath();
-          ctx.arc(tp.u, tp.v, tRad, 0.15 * Math.PI, 0.88 * Math.PI);
+          ctx.arc(
+            pelvisTipP.u,
+            pelvisTipP.v,
+            props.pelvicR * 0.86,
+            0.1 * Math.PI,
+            0.9 * Math.PI,
+          );
           ctx.stroke();
         }
-      };
 
-      if (testisLP.gDepth <= testisRP.gDepth) {
-        drawTestis(testisLP);
-        drawTestis(testisRP);
-      } else {
-        drawTestis(testisRP);
-        drawTestis(testisLP);
+        ctx.restore();
       }
-
-      this._drawSmoothLimb(
-        ctx,
-        pelvisBaseP,
-        this._lerpPt(pelvisBaseP, pelvisTipP, 0.5),
-        pelvisTipP,
-        props.pelvicR,
-        props.pelvicR * 0.95,
-        props.pelvicR * 0.86,
-        pal.base,
-        pal.shadow,
-        pal.outline,
-        strokeW * 0.8,
-        true,
-        true,
-      );
-
-      if (strokeW > 0 && pal.outline) {
-        ctx.strokeStyle = pal.outline;
-        ctx.lineWidth = strokeW * 0.72;
-        ctx.beginPath();
-        ctx.arc(
-          pelvisTipP.u,
-          pelvisTipP.v,
-          props.pelvicR * 0.86,
-          0.1 * Math.PI,
-          0.9 * Math.PI,
-        );
-        ctx.stroke();
-      }
-
-      ctx.restore();
     }
   }
 
@@ -1054,7 +1071,6 @@ export class PlayerModel3DRenderer {
     }
   }
 
-  // Perfil contínuo da linha do cabelo ao redor da cabeça em 3D (testa/franja -> têmporas -> nuca)
   _hairlineYFrac(alpha) {
     const a = Math.abs(alpha);
     if (a <= 0.95) {
@@ -1070,7 +1086,6 @@ export class PlayerModel3DRenderer {
     return 0.56;
   }
 
-  // Mecha lateral individual ancorada na têmpora 3D (mesma cor pal.hairBase, zero flicker!)
   _drawSingleSideLock3D(
     ctx,
     headP,
@@ -1092,7 +1107,7 @@ export class PlayerModel3DRenderer {
 
     const Rh = headRx * 1.07;
     const rootU = headP.u + uFrac * Rh;
-    const rootV = headP.v - headRy * 0.24; // Nasce bem dentro da coroa do cabelo
+    const rootV = headP.v - headRy * 0.24;
     const lockLen = Math.min(
       headRy * 1.42,
       hairDropLen * 0.62 + headRy * 0.62,
@@ -1143,7 +1158,6 @@ export class PlayerModel3DRenderer {
     }
   }
 
-  // Cabelo traseiro usando EXATAMENTE a mesma cor pal.hairBase (com sombrinha sutil na nuca)
   _drawBackHair3D(
     ctx,
     headP,
@@ -1231,12 +1245,10 @@ export class PlayerModel3DRenderer {
       ctx.closePath();
     };
 
-    // Mesma cor base pal.hairBase em todo o cabelo
     buildBackPath();
     ctx.fillStyle = pal.hairBase;
     ctx.fill();
 
-    // Sombra bem sutil atrás do pescoço/ombros sem destoar da cor principal
     ctx.save();
     buildBackPath();
     ctx.clip();
@@ -1272,7 +1284,6 @@ export class PlayerModel3DRenderer {
     }
   }
 
-  // Touca 3D esférica + franja: acompanha perfeitamente os olhos e nunca mostra fresta no crânio!
   _drawHairCap3D(
     ctx,
     headP,
@@ -1296,7 +1307,7 @@ export class PlayerModel3DRenderer {
     const hairlinePts = [];
     const steps = 26;
     for (let i = 0; i <= steps; i++) {
-      const phi = Math.PI * (1 - i / steps); // PI (borda esquerda) -> 0 (borda direita)
+      const phi = Math.PI * (1 - i / steps);
       const uFrac = Math.cos(phi);
       const depthFrac = Math.sin(phi);
       const nx = uFrac * rightFwd + depthFrac * facingCam;
@@ -1320,7 +1331,6 @@ export class PlayerModel3DRenderer {
       ctx.lineTo(hairlinePts[i].u, hairlinePts[i].v);
     }
 
-    // Conecta a borda direita -> topo elíptico perfeito acima do crânio -> borda esquerda
     if (rightRim.v > cy) {
       ctx.lineTo(cx + Rh, cy);
     }
@@ -1335,7 +1345,6 @@ export class PlayerModel3DRenderer {
     ctx.closePath();
     ctx.fill();
 
-    // Brilho anime no topo acompanhando o giro
     const sheenShift = (foreheadP.u - cx) * 0.25;
     ctx.strokeStyle = pal.hairLight;
     ctx.lineWidth = Math.max(headRy * 0.11, 0.008);
@@ -1352,7 +1361,6 @@ export class PlayerModel3DRenderer {
     );
     ctx.stroke();
 
-    // Contorno externo limpo (se estiver de costas com cabelo comprido, não fecha linha na nuca para fundir com o cabelo traseiro)
     if (strokeW > 0 && pal.outline) {
       const mergeBackSeam =
         facingCam <= -0.25 && hairStyle !== "short" && !hairCfg.tied;
@@ -1403,13 +1411,15 @@ export class PlayerModel3DRenderer {
     const rightLat =
       -sinA * PERSPECTIVE.COS_YAW - cosA * PERSPECTIVE.SIN_YAW;
 
+    const prone = Math.max(0, Math.min(1, pose.prone ?? 0));
     const pelvisZ = (pose.pelvisZ ?? 0) * h;
     const pelvisLat = (pose.pelvisLat ?? 0) * h;
     const pelvisYaw = pose.pelvisYaw ?? 0;
     const pelvisRoll = pose.pelvisRoll ?? 0;
     const torsoPitch = pose.torsoPitch ?? 0;
     const torsoYaw = pose.torsoYaw ?? 0;
-    const headPitch = pose.headPitch ?? 0;
+    const totalHeadPitch = (pose.headPitch ?? 0) + (anim.headLookPitch ?? 0);
+    const totalHeadYaw = (pose.headYaw ?? 0) + (anim.headLookYaw ?? 0);
     const hairSway = (pose.hairSway ?? 0) * h;
     const hairLift = (pose.hairLift ?? 0) * h;
     const breathVal =
@@ -1418,12 +1428,12 @@ export class PlayerModel3DRenderer {
         : 0.5 + 0.5 * Math.sin(anim.breathPhase);
     const breath = (breathVal - 0.5) * 0.008 * h;
 
-    // Projeção direta no sistema local do chão (z = 0 é exatamente o piso/asfalto!)
     const P = (fwd, lat, z) =>
       this._projectLocal(fwd, lat, z, cosA, sinA, 0, 0);
 
-    // Projeção com inclinação progressiva de coluna + torção pélvis-ombros para o tronco
+    // Projeção da coluna: suporta inclinação suave ao andar e inclinação completa até o chão (prone)
     const spineH = Math.max(0.1, props.zShoulder - props.zHip);
+    const zDropFactor = 0.5 + 0.5 * prone;
     const getSpineFrame = (z) => {
       const dz = Math.max(0, z - props.zHip);
       const tSpine = Math.min(1.15, dz / spineH);
@@ -1431,7 +1441,7 @@ export class PlayerModel3DRenderer {
       const roll = pelvisRoll * (1 - tSpine * 1.25);
       const fwdOff = dz * Math.sin(torsoPitch);
       const latOff = pelvisLat * (1 - tSpine * 0.25);
-      const zOff = pelvisZ - dz * (1 - Math.cos(torsoPitch)) * 0.5;
+      const zOff = pelvisZ - dz * (1 - Math.cos(torsoPitch)) * zDropFactor;
       return { yaw, roll, fwdOff, latOff, zOff };
     };
 
@@ -1442,19 +1452,51 @@ export class PlayerModel3DRenderer {
       return P(
         sf.fwdOff + fwd * cy - lat * sy,
         sf.latOff + fwd * sy + lat * cy,
-        z + sf.zOff + lat * Math.sin(-sf.roll),
+        Math.max(
+          prone > 0.3 ? 0.03 * h : -99,
+          z + sf.zOff + lat * Math.sin(-sf.roll),
+        ),
       );
     };
 
+    // Direção perpendicular à coluna em tela para que o contorno do tronco nunca achate quando deitada
+    let rimRightFwd = rightFwd;
+    let rimRightLat = rightLat;
+    if (prone > 0.01) {
+      const spWX = cosA * Math.sin(torsoPitch);
+      const spWY = sinA * Math.sin(torsoPitch);
+      const spWZ = Math.cos(torsoPitch);
+      const spU = PERSPECTIVE.A * spWX + PERSPECTIVE.C * spWY;
+      const spV =
+        PERSPECTIVE.B * spWX +
+        PERSPECTIVE.D * spWY -
+        spWZ * PERSPECTIVE.SIN_PITCH;
+      const spLen = Math.hypot(spU, spV);
+      if (spLen > 1e-4) {
+        const sU = -spV / spLen;
+        const sV = spU / spLen;
+        const g = PERSPECTIVE.screenOffsetToWorld(sU, sV);
+        const gLen = Math.hypot(g.dx, g.dy) || 1;
+        const gx = g.dx / gLen;
+        const gy = g.dy / gLen;
+        rimRightFwd = gx * cosA + gy * sinA;
+        rimRightLat = -gx * sinA + gy * cosA;
+      }
+    }
+
+    const cosPitchAbs = Math.max(0.28, Math.abs(Math.cos(torsoPitch)));
     const rim = (fwdDepth, backDepth, latRadius, z, sideDir) => {
       const sf = getSpineFrame(z);
-      const dirFwd = sideDir * rightFwd;
-      const dirLat = sideDir * rightLat;
+      const dirFwd = sideDir * rimRightFwd;
+      const dirLat = sideDir * rimRightLat;
       const cy = Math.cos(sf.yaw);
       const sy = Math.sin(sf.yaw);
       const localDirFwd = dirFwd * cy + dirLat * sy;
       const localDirLat = -dirFwd * sy + dirLat * cy;
-      const activeFwd = localDirFwd >= 0 ? fwdDepth : backDepth;
+      const effFwd = fwdDepth * cosPitchAbs + 0.045 * h * (1 - cosPitchAbs);
+      const effBack =
+        backDepth * cosPitchAbs + 0.045 * h * (1 - cosPitchAbs);
+      const activeFwd = localDirFwd >= 0 ? effFwd : effBack;
       const denom =
         Math.hypot(activeFwd * localDirFwd, latRadius * localDirLat) || 1;
       const lFwd = (activeFwd * activeFwd * localDirFwd) / denom;
@@ -1462,7 +1504,10 @@ export class PlayerModel3DRenderer {
       return P(
         sf.fwdOff + lFwd * cy - lLat * sy,
         sf.latOff + lFwd * sy + lLat * cy,
-        z + sf.zOff + lLat * Math.sin(-sf.roll),
+        Math.max(
+          prone > 0.3 ? 0.03 * h : -99,
+          z + sf.zOff + lLat * Math.sin(-sf.roll),
+        ),
       );
     };
 
@@ -1470,7 +1515,7 @@ export class PlayerModel3DRenderer {
     const shFwd = Math.max(neckR * 1.16, props.chestFwd * 0.58);
     const shBack = Math.max(neckR * 1.1, props.chestBack * 0.68);
 
-    // --- 1. Tronco articulado (espinha, torção e contrabalanço) ---
+    // --- 1. Tronco ---
     const rims = {
       shL: rim(
         shFwd,
@@ -1590,28 +1635,121 @@ export class PlayerModel3DRenderer {
     const neckBaseP = PTorso(0.002, 0, props.zNeckBase + breath);
     const neckTopP = PTorso(0.006, 0, props.zNeckTop + breath);
 
-    // Cabeça estabilizada contra a inclinação do tronco
-    const headPitchWorld = torsoPitch + headPitch;
-    const headNeckFwd = 0.008 + Math.sin(headPitchWorld) * props.headRy * 0.12;
-    const headP = PTorso(headNeckFwd, 0, props.zHeadCenter + breath);
-
-    // --- 2. Rosto ---
-    const eyeFwd = headNeckFwd + props.headRx * 0.76 * Math.cos(headPitch);
-    const eyeZ =
-      props.zHeadCenter -
-      props.headRy * 0.06 -
-      Math.sin(headPitch) * props.headRx * 0.45 +
-      breath;
-    const eyeLat = props.headRx * 0.4;
-    const eyeLP = PTorso(eyeFwd, -eyeLat, eyeZ);
-    const eyeRP = PTorso(eyeFwd, eyeLat, eyeZ);
-    const mouthP = PTorso(
-      headNeckFwd + props.headRx * 0.84,
-      0,
-      props.zHeadCenter - props.headRy * 0.48 + breath,
+    // --- 2. Base 3D Unificada da Cabeça + Rosto + Cabelo ---
+    const headPitchWorld = torsoPitch + totalHeadPitch;
+    const headNeckFwd =
+      0.008 + Math.sin(headPitchWorld) * props.headRy * 0.12;
+    const headSf = getSpineFrame(props.zHeadCenter + breath);
+    const headCosS = Math.cos(headSf.yaw);
+    const headSinS = Math.sin(headSf.yaw);
+    const headZFinal = Math.max(
+      prone > 0.3 ? props.headRx * 0.92 : -99,
+      props.zHeadCenter + breath + headSf.zOff,
+    );
+    const headP = P(
+      headSf.fwdOff + headNeckFwd * headCosS,
+      headSf.latOff + headNeckFwd * headSinS,
+      headZFinal,
     );
 
-    // --- 3. Cabelo 3D ---
+    // Base ortonormal 3D da cabeça (em pé = idêntico ao yaw do mundo; deitada = segue a inclinação do tronco)
+    const sinTP = Math.sin(torsoPitch * prone);
+    const cosTP = Math.cos(torsoPitch * prone);
+    const up3 = { x: cosA * sinTP, y: sinA * sinTP, z: cosTP };
+    const fwd0 = { x: cosA * cosTP, y: sinA * cosTP, z: -sinTP };
+    const lat0 = { x: -sinA, y: cosA, z: 0 };
+
+    const cosHY = Math.cos(totalHeadYaw);
+    const sinHY = Math.sin(totalHeadYaw);
+    const fwd3 = {
+      x: fwd0.x * cosHY + lat0.x * sinHY,
+      y: fwd0.y * cosHY + lat0.y * sinHY,
+      z: fwd0.z * cosHY + lat0.z * sinHY,
+    };
+    const lat3 = {
+      x: -fwd0.x * sinHY + lat0.x * cosHY,
+      y: -fwd0.y * sinHY + lat0.y * cosHY,
+      z: -fwd0.z * sinHY + lat0.z * cosHY,
+    };
+
+    const upU = PERSPECTIVE.A * up3.x + PERSPECTIVE.C * up3.y;
+    const upV =
+      PERSPECTIVE.B * up3.x +
+      PERSPECTIVE.D * up3.y -
+      up3.z * PERSPECTIVE.SIN_PITCH;
+    const headScreenTilt =
+      prone > 0.01 ? Math.atan2(upU, -upV) * prone : 0;
+    const cosT = Math.cos(headScreenTilt);
+    const sinT = Math.sin(headScreenTilt);
+
+    const projectHeadVec = (wx, wy, wz) => {
+      const pu = PERSPECTIVE.A * wx + PERSPECTIVE.C * wy;
+      const pv =
+        PERSPECTIVE.B * wx +
+        PERSPECTIVE.D * wy -
+        wz * PERSPECTIVE.SIN_PITCH;
+      return {
+        uTilt: pu * cosT + pv * sinT,
+        vTilt: -pu * sinT + pv * cosT,
+        gDepth: wx * PERSPECTIVE.SIN_YAW + wy * PERSPECTIVE.COS_YAW,
+      };
+    };
+
+    const PHead = (lFwd, lLat, lUp) => {
+      const wx = lFwd * fwd3.x + lLat * lat3.x + lUp * up3.x;
+      const wy = lFwd * fwd3.y + lLat * lat3.y + lUp * up3.y;
+      const wz = lFwd * fwd3.z + lLat * lat3.z + lUp * up3.z;
+      const pr = projectHeadVec(wx, wy, wz);
+      return {
+        u: headP.u + pr.uTilt,
+        v: headP.v + pr.vTilt,
+        gDepth: headP.gDepth + pr.gDepth,
+      };
+    };
+
+    const hWorldAng = player.angle + totalHeadYaw;
+    const hCosA = Math.cos(hWorldAng);
+    const hSinA = Math.sin(hWorldAng);
+    const upFaceCam =
+      hCosA * PERSPECTIVE.SIN_YAW + hSinA * PERSPECTIVE.COS_YAW;
+    const upSideCam =
+      -hSinA * PERSPECTIVE.SIN_YAW + hCosA * PERSPECTIVE.COS_YAW;
+
+    const proneFaceDot =
+      fwd3.x * PERSPECTIVE.CAM_X +
+      fwd3.y * PERSPECTIVE.CAM_Y +
+      fwd3.z * PERSPECTIVE.CAM_Z;
+    const proneSideDot =
+      lat3.x * PERSPECTIVE.CAM_X +
+      lat3.y * PERSPECTIVE.CAM_Y +
+      lat3.z * PERSPECTIVE.CAM_Z;
+
+    const headFacingCam =
+      upFaceCam * (1 - prone) + proneFaceDot * prone;
+    const headSideCam =
+      upSideCam * (1 - prone) + proneSideDot * prone;
+
+    const pf = projectHeadVec(fwd3.x, fwd3.y, fwd3.z);
+    const pl = projectHeadVec(lat3.x, lat3.y, lat3.z);
+    const rNorm = Math.hypot(pf.uTilt, pl.uTilt) || 1;
+    const headRightFwd = pf.uTilt / rNorm;
+    const headRightLat = pl.uTilt / rNorm;
+
+    const eyeFwdRel = props.headRx * 0.76 * Math.cos(totalHeadPitch);
+    const eyeDz =
+      -props.headRy * 0.06 -
+      Math.sin(totalHeadPitch) * props.headRx * 0.45;
+    const eyeLat = props.headRx * 0.4;
+    const eyeLP = PHead(eyeFwdRel, -eyeLat, eyeDz);
+    const eyeRP = PHead(eyeFwdRel, eyeLat, eyeDz);
+    const mouthP = PHead(
+      props.headRx * 0.84 * Math.cos(totalHeadPitch),
+      0,
+      -props.headRy * 0.48 -
+      Math.sin(totalHeadPitch) * props.headRx * 0.35,
+    );
+
+    // --- 3. Cabelo 3D (sincronizado ao PHead) ---
     const hairStyle = props.traits.hairStyle;
     const hairCfg = props.hairConfig;
     const swayU = hairSway + anim.turnLean * 0.12;
@@ -1620,52 +1758,51 @@ export class PlayerModel3DRenderer {
         props.zWaist - 0.04,
         props.zHeadCenter - props.hairDropLen + hairLift * 0.45,
       ) + breath;
+    const botHairDz = botHairZ - (props.zHeadCenter + breath);
 
-    const foreheadP = PTorso(
-      headNeckFwd + props.headRx * 0.88,
+    const foreheadP = PHead(
+      props.headRx * 0.88,
       0,
-      props.zHeadCenter + props.headRy * 0.25 + breath,
+      props.headRy * 0.25,
     );
-    const occiputP = PTorso(
-      headNeckFwd - props.headRx * 1.09,
-      0,
-      props.zHeadCenter + breath,
-    );
-    const templeBackLP = PTorso(
-      headNeckFwd - props.headRx * 0.05,
+    const occiputP = PHead(-props.headRx * 1.09, 0, 0);
+    const templeBackLP = PHead(
+      -props.headRx * 0.05,
       -props.headRx * 1.08,
-      props.zHeadCenter + breath,
+      0,
     );
-    const templeBackRP = PTorso(
-      headNeckFwd - props.headRx * 0.05,
+    const templeBackRP = PHead(
+      -props.headRx * 0.05,
       props.headRx * 1.08,
-      props.zHeadCenter + breath,
+      0,
     );
     const hairBackTrail = hairLift * 1.15;
-    const hairBotLP = PTorso(
-      headNeckFwd - props.headRx * 0.22 - hairBackTrail,
+    const hairBotLP = PHead(
+      -props.headRx * 0.22 - hairBackTrail,
       -props.headRx * 1.05,
-      botHairZ,
+      botHairDz,
     );
-    const hairBotRP = PTorso(
-      headNeckFwd - props.headRx * 0.22 - hairBackTrail,
+    const hairBotRP = PHead(
+      -props.headRx * 0.22 - hairBackTrail,
       props.headRx * 1.05,
-      botHairZ,
+      botHairDz,
     );
-    const hairBotCenterP = PTorso(
-      headNeckFwd - props.headRx * 1.02 - hairBackTrail * 1.35,
+    const hairBotCenterP = PHead(
+      -props.headRx * 1.02 - hairBackTrail * 1.35,
       0,
-      botHairZ,
+      botHairDz,
     );
 
     const sideAngleL = -1.18;
     const sideAngleR = 1.18;
     const lockDepthL =
-      Math.cos(sideAngleL) * facingCam + Math.sin(sideAngleL) * sideCam;
+      Math.cos(sideAngleL) * headFacingCam +
+      Math.sin(sideAngleL) * headSideCam;
     const lockDepthR =
-      Math.cos(sideAngleR) * facingCam + Math.sin(sideAngleR) * sideCam;
+      Math.cos(sideAngleR) * headFacingCam +
+      Math.sin(sideAngleR) * headSideCam;
 
-    // --- 4. Pernas com Cinemática Inversa Analítica (2 ossos) + Contato Calcanhar-Ponta ---
+    // --- 4. Pernas com IK (suporta splay lateral 3D quando deitada no chão) ---
     const buildLegIK = (sideSign) => {
       const isLeft = sideSign < 0;
       const hipBaseLat = sideSign * props.hipHalfSpan * 0.94;
@@ -1677,16 +1814,22 @@ export class PlayerModel3DRenderer {
         hipBaseLat * Math.sin(-pelvisRoll) +
         0.004 * h;
 
-      const footFwd = (isLeft ? pose.footLFwd ?? 0 : pose.footRFwd ?? 0) * h;
+      const footFwd =
+        (isLeft ? pose.footLFwd ?? 0 : pose.footRFwd ?? 0) * h;
       const footZ = Math.max(
         0,
         (isLeft ? pose.footLZ ?? 0 : pose.footRZ ?? 0) * h,
       );
-      const footPitch = isLeft ? pose.footLPitch ?? 0 : pose.footRPitch ?? 0;
+      const footPitch = isLeft
+        ? pose.footLPitch ?? 0
+        : pose.footRPitch ?? 0;
       const footLatNorm = isLeft
         ? pose.footLLat ?? -0.94
         : pose.footRLat ?? 0.94;
       const footLat = footLatNorm * props.hipHalfSpan;
+      const kneeSplay = isLeft
+        ? pose.kneeSplayL ?? 0
+        : pose.kneeSplayR ?? 0;
 
       const soleH = props.footH * 0.96;
       const soleBase = 0.011 * h;
@@ -1718,28 +1861,68 @@ export class PlayerModel3DRenderer {
       }
 
       const dFwd = ankleFwd - hipFwd;
+      const dLat = footLat - hipLat;
       const dZ = ankleZ - hipZ;
       const L1 = props.thighLen;
       const L2 = props.shinLen;
-      const rawDist = Math.hypot(dFwd, dZ) || 1e-4;
       const minD = Math.abs(L1 - L2) + 0.02 * h;
       const maxD = (L1 + L2) * 0.996;
-      const dSag = Math.max(minD, Math.min(maxD, rawDist));
 
-      const uFwd = dFwd / rawDist;
-      const uZ = dZ / rawDist;
-      const cosAlpha = Math.max(
-        -1,
-        Math.min(1, (L1 * L1 + dSag * dSag - L2 * L2) / (2 * L1 * dSag)),
-      );
-      const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
-      // Normal sagital à frente (joelho dobra sempre para frente)
-      const pFwd = -uZ;
-      const pZ = uFwd;
+      let kneeFwd, kneeLat, kneeZ;
+      if (Math.abs(kneeSplay) < 0.01) {
+        const rawDist = Math.hypot(dFwd, dZ) || 1e-4;
+        const dSag = Math.max(minD, Math.min(maxD, rawDist));
+        const uFwd = dFwd / rawDist;
+        const uZ = dZ / rawDist;
+        const cosAlpha = Math.max(
+          -1,
+          Math.min(
+            1,
+            (L1 * L1 + dSag * dSag - L2 * L2) / (2 * L1 * dSag),
+          ),
+        );
+        const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
+        const pFwd = -uZ;
+        const pZ = uFwd;
 
-      const kneeFwd = hipFwd + L1 * (uFwd * cosAlpha + pFwd * sinAlpha);
-      const kneeZ = hipZ + L1 * (uZ * cosAlpha + pZ * sinAlpha);
-      const kneeLat = hipLat * 0.54 + footLat * 0.46 + sideSign * 0.004 * h;
+        kneeFwd = hipFwd + L1 * (uFwd * cosAlpha + pFwd * sinAlpha);
+        kneeZ = hipZ + L1 * (uZ * cosAlpha + pZ * sinAlpha);
+        kneeLat =
+          hipLat * 0.54 + footLat * 0.46 + sideSign * 0.004 * h;
+      } else {
+        const rawDist = Math.hypot(dFwd, dLat, dZ) || 1e-4;
+        const dSag = Math.max(minD, Math.min(maxD, rawDist));
+        const uFwd = dFwd / rawDist;
+        const uLat = dLat / rawDist;
+        const uZ = dZ / rawDist;
+        const cosAlpha = Math.max(
+          -1,
+          Math.min(
+            1,
+            (L1 * L1 + dSag * dSag - L2 * L2) / (2 * L1 * dSag),
+          ),
+        );
+        const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
+
+        const hFwd = 1.0;
+        const hLat = sideSign * kneeSplay * 2.2;
+        const hZ = Math.max(0.08, 0.38 - kneeSplay * 0.24);
+        const dot = hFwd * uFwd + hLat * uLat + hZ * uZ;
+        let pFwd = hFwd - dot * uFwd;
+        let pLat = hLat - dot * uLat;
+        let pZ = hZ - dot * uZ;
+        const pLen = Math.hypot(pFwd, pLat, pZ) || 1;
+        pFwd /= pLen;
+        pLat /= pLen;
+        pZ /= pLen;
+
+        kneeFwd = hipFwd + L1 * (uFwd * cosAlpha + pFwd * sinAlpha);
+        kneeLat = hipLat + L1 * (uLat * cosAlpha + pLat * sinAlpha);
+        kneeZ = Math.max(
+          0.045 * h,
+          hipZ + L1 * (uZ * cosAlpha + pZ * sinAlpha),
+        );
+      }
 
       const hipP = P(hipFwd, hipLat, hipZ);
       const kneeP = P(kneeFwd, kneeLat, kneeZ);
@@ -1760,7 +1943,7 @@ export class PlayerModel3DRenderer {
     const legL = buildLegIK(-1);
     const legR = buildLegIK(1);
 
-    // --- 5. Braços com Cinemática Direta (FK) preservando comprimento exato dos ossos ---
+    // --- 5. Braços FK (suporta abertura lateral e apoio no chão quando deitada) ---
     const buildArmFK = (sideSign, isFarInProfile) => {
       const isLeft = sideSign < 0;
       const swingAng = isLeft ? pose.armLSwing ?? 0 : pose.armRSwing ?? 0;
@@ -1768,34 +1951,84 @@ export class PlayerModel3DRenderer {
         0.08,
         isLeft ? pose.armLElbow ?? 0.16 : pose.armRElbow ?? 0.16,
       );
-      const latFactor = isFarInProfile ? 0.74 : 0.98;
+      const customAbduct = isLeft
+        ? pose.armLAbduct ?? 0
+        : pose.armRAbduct ?? 0;
+      const elbowYaw = isLeft
+        ? pose.armLElbowYaw ?? 0
+        : pose.armRElbowYaw ?? 0;
+
+      const latFactor = isFarInProfile && prone < 0.3 ? 0.74 : 0.98;
       const shoulderLatLocal = sideSign * (props.chestHalfW * latFactor);
       const shZLocal =
-        (isFarInProfile ? props.zChest : props.zShoulder - 0.015 * h) + breath;
+        (isFarInProfile && prone < 0.3
+          ? props.zChest
+          : props.zShoulder - 0.015 * h) + breath;
 
       const sf = getSpineFrame(shZLocal);
       const cy = Math.cos(sf.yaw);
       const sy = Math.sin(sf.yaw);
       const shFwd = sf.fwdOff - shoulderLatLocal * sy;
       const shLat = sf.latOff + shoulderLatLocal * cy;
-      const shZ = shZLocal + sf.zOff + shoulderLatLocal * Math.sin(-sf.roll);
+      const shZ = Math.max(
+        prone > 0.3 ? 0.06 * h : -99,
+        shZLocal + sf.zOff + shoulderLatLocal * Math.sin(-sf.roll),
+      );
 
-      const abduct = 0.09 + Math.abs(swingAng) * 0.04;
       const uLen = props.upperArmLen;
       const fLen = props.forearmLen;
 
-      const elbowFwd = shFwd + uLen * Math.sin(swingAng);
-      const elbowLat = shLat + sideSign * uLen * Math.sin(abduct);
-      const elbowZ = shZ - uLen * Math.cos(swingAng) * Math.cos(abduct);
+      let elbowFwd, elbowLat, elbowZ, wristFwd, wristLat, wristZ, handFwd, handLat, handZ;
 
-      const forearmAng = swingAng + elbowBend;
-      const wristFwd = elbowFwd + fLen * Math.sin(forearmAng);
-      const wristLat = elbowLat - sideSign * 0.012 * elbowBend * h;
-      const wristZ = elbowZ - fLen * Math.cos(forearmAng);
+      if (Math.abs(customAbduct) < 0.01 && Math.abs(elbowYaw) < 0.01) {
+        const abduct = 0.09 + Math.abs(swingAng) * 0.04;
+        elbowFwd = shFwd + uLen * Math.sin(swingAng);
+        elbowLat = shLat + sideSign * uLen * Math.sin(abduct);
+        elbowZ = shZ - uLen * Math.cos(swingAng) * Math.cos(abduct);
 
-      const handFwd = wristFwd + props.handLen * 0.54 * Math.sin(forearmAng);
-      const handLat = wristLat;
-      const handZ = wristZ - props.handLen * 0.54 * Math.cos(forearmAng);
+        const forearmAng = swingAng + elbowBend;
+        wristFwd = elbowFwd + fLen * Math.sin(forearmAng);
+        wristLat = elbowLat - sideSign * 0.012 * elbowBend * h;
+        wristZ = elbowZ - fLen * Math.cos(forearmAng);
+
+        handFwd = wristFwd + props.handLen * 0.54 * Math.sin(forearmAng);
+        handLat = wristLat;
+        handZ = wristZ - props.handLen * 0.54 * Math.cos(forearmAng);
+      } else {
+        const abduct = customAbduct || 0.09 + Math.abs(swingAng) * 0.04;
+        elbowFwd =
+          shFwd + uLen * Math.sin(swingAng) * Math.cos(abduct * 0.45);
+        elbowLat = shLat + sideSign * uLen * Math.sin(abduct);
+        elbowZ = Math.max(
+          prone > 0.3 ? 0.04 * h : -99,
+          shZ - uLen * Math.cos(swingAng) * Math.cos(abduct),
+        );
+
+        const forearmAng = swingAng + elbowBend * (1 - prone * 0.35);
+        wristFwd =
+          elbowFwd + fLen * Math.sin(forearmAng) * Math.cos(elbowYaw);
+        wristLat =
+          elbowLat +
+          sideSign *
+          (fLen * Math.sin(abduct * 0.35) - fLen * Math.sin(elbowYaw)) -
+          sideSign * 0.012 * elbowBend * h;
+        wristZ = Math.max(
+          prone > 0.3 ? 0.03 * h : -99,
+          elbowZ - fLen * Math.cos(forearmAng) * (prone > 0.3 ? 0.4 : 1),
+        );
+
+        const wDx = wristFwd - elbowFwd;
+        const wDy = wristLat - elbowLat;
+        const wDz = wristZ - elbowZ;
+        const wLen = Math.hypot(wDx, wDy, wDz) || 1;
+        const hRatio = (props.handLen * 0.54) / wLen;
+        handFwd = wristFwd + wDx * hRatio;
+        handLat = wristLat + wDy * hRatio;
+        handZ = Math.max(
+          prone > 0.3 ? 0.025 * h : -99,
+          wristZ + wDz * hRatio,
+        );
+      }
 
       const shoulderP = P(shFwd, shLat, shZ);
       const elbowP = P(elbowFwd, elbowLat, elbowZ);
@@ -1842,9 +2075,10 @@ export class PlayerModel3DRenderer {
         props,
         pal,
         P,
-        rightFwd,
-        rightLat,
+        rimRightFwd,
+        rimRightLat,
         strokeW,
+        prone,
       );
     };
 
@@ -1880,10 +2114,10 @@ export class PlayerModel3DRenderer {
         ctx,
         headP,
         ang,
-        rightFwd,
-        rightLat,
-        facingCam,
-        sideCam,
+        headRightFwd,
+        headRightLat,
+        headFacingCam,
+        headSideCam,
         props.headRx,
         props.headRy,
         props.hairDropLen,
@@ -1904,9 +2138,15 @@ export class PlayerModel3DRenderer {
 
     const farArm = rightIsNear ? armL : armR;
     const nearArm = rightIsNear ? armR : armL;
-    const hairBehindBack = facingCam > -0.22;
+    const hairBehindBack = headFacingCam > -0.22;
 
     if (hairBehindBack) {
+      ctx.save();
+      if (Math.abs(headScreenTilt) > 1e-4) {
+        ctx.translate(headP.u, headP.v);
+        ctx.rotate(headScreenTilt);
+        ctx.translate(-headP.u, -headP.v);
+      }
       this._drawBackHair3D(
         ctx,
         headP,
@@ -1924,6 +2164,7 @@ export class PlayerModel3DRenderer {
         pal,
         strokeW,
       );
+      ctx.restore();
     }
 
     if (farArm.gDepth < 0.015) {
@@ -1957,6 +2198,7 @@ export class PlayerModel3DRenderer {
       facingCam,
       pal,
       strokeW,
+      prone,
     );
 
     if (farArm.gDepth >= 0.015 && farArm.gDepth <= nearArm.gDepth) {
@@ -1965,6 +2207,14 @@ export class PlayerModel3DRenderer {
     drawArm(nearArm, true);
     if (farArm.gDepth >= 0.015 && farArm.gDepth > nearArm.gDepth) {
       drawArm(farArm, true);
+    }
+
+    // Cabeça + Rosto + Cabelo frontal/lateral rotacionados juntos pelo headScreenTilt
+    ctx.save();
+    if (Math.abs(headScreenTilt) > 1e-4) {
+      ctx.translate(headP.u, headP.v);
+      ctx.rotate(headScreenTilt);
+      ctx.translate(-headP.u, -headP.v);
     }
 
     if (hairCfg.sideLocks) {
@@ -1990,8 +2240,8 @@ export class PlayerModel3DRenderer {
       mouthP,
       props.headRx,
       props.headRy,
-      facingCam,
-      anim.isBlinking,
+      headFacingCam,
+      anim.isBlinking || anim.eyesClosed,
       props.fem,
       pal,
       strokeW,
@@ -2020,10 +2270,10 @@ export class PlayerModel3DRenderer {
     this._drawHairCap3D(
       ctx,
       headP,
-      rightFwd,
-      rightLat,
-      facingCam,
-      sideCam,
+      headRightFwd,
+      headRightLat,
+      headFacingCam,
+      headSideCam,
       foreheadP,
       props.headRx,
       props.headRy,
@@ -2039,6 +2289,6 @@ export class PlayerModel3DRenderer {
     }
 
     ctx.restore();
+    ctx.restore();
   }
 }
-

@@ -380,7 +380,7 @@ export class PlayerBodyMorph {
       areolaRadius: Math.max(
         0.0045,
         bustRadius *
-          (0.24 + this._clamp(t.areolaSize ?? 0.42, 0, 1) * 0.14),
+        (0.24 + this._clamp(t.areolaSize ?? 0.42, 0, 1) * 0.14),
       ),
       pelvicLen:
         (0.034 + this._clamp(t.pelvicAnatomySize ?? 0.45, 0, 1) * 0.028) *
@@ -435,8 +435,14 @@ export class PlayerPoint {
     this.radius = props.colliderRadius;
     this.hitCooldown = 0;
 
+    // Alvo do olhar no mundo (ponteiro do mouse) e estilo de andar ("catwalk" | "natural")
+    this.lookTarget = { x: 0, y: 0, active: false };
+    this.walkStyle = "catwalk";
+
     // Controlador procedural data-driven de animações (PLAYER_ANIMATIONS)
-    this.animController = new PlayerAnimationController(PLAYER_ANIMATIONS);
+    this.animController = new PlayerAnimationController(PLAYER_ANIMATIONS, {
+      locomotionStyle: this.walkStyle,
+    });
     this.animEvents = [];
 
     // Estado procedural de animação 3D
@@ -448,6 +454,9 @@ export class PlayerPoint {
       breathPhase: 0,
       blinkTimer: 2.8,
       isBlinking: false,
+      eyesClosed: false,
+      headLookYaw: 0,
+      headLookPitch: 0,
       speedNorm: 0,
       isMoving: false,
       isSprinting: false,
@@ -456,8 +465,23 @@ export class PlayerPoint {
     };
   }
 
+  setLookTarget(wx, wy, active = true) {
+    this.lookTarget.x = wx;
+    this.lookTarget.y = wy;
+    this.lookTarget.active = Boolean(active);
+  }
+
+  setWalkStyle(style = "catwalk") {
+    this.walkStyle = style === "natural" ? "natural" : "catwalk";
+    this.animController.setLocomotionStyle(this.walkStyle);
+  }
+
   playAnimation(id, opts = {}) {
     return this.animController.play(id, opts);
+  }
+
+  stopAnimation() {
+    this.animController.stop();
   }
 
   consumeAnimEvents() {
@@ -496,7 +520,10 @@ export class PlayerPoint {
       : cmdSpeed;
 
     const refWalkSpeed = this.physicsEnabled ? this.walkSpeed : 18.0;
-    const speedRatio = Math.min(2.6, effectiveSpeed / Math.max(0.5, refWalkSpeed));
+    const speedRatio = Math.min(
+      2.6,
+      effectiveSpeed / Math.max(0.5, refWalkSpeed),
+    );
 
     this.anim.isMoving = effectiveSpeed > 0.15;
     this.anim.isSprinting = Boolean(isSprint && this.anim.isMoving);
@@ -528,6 +555,9 @@ export class PlayerPoint {
 
     this.anim.activeId = this.animController.activeId;
     this.anim.pose = this.animController.pose;
+    const activeDef = this.animController.getActiveDef();
+    this.anim.eyesClosed = Boolean(activeDef && activeDef.eyesClosed);
+
     this.anim.walkPhase = this.animController.locomotionPhase * Math.PI * 2;
     this.anim.breathPhase =
       (this.anim.breathPhase + safeDt * 2.1) % (Math.PI * 2);
@@ -574,12 +604,22 @@ export class PlayerPoint {
     this.massKg = props.traits.weightKg;
     this.radius = props.colliderRadius;
 
+    const activeDef = this.animController.getActiveDef();
+    const lockMovement = Boolean(activeDef && activeDef.lockMovement);
+    const lockBodyTurn = Boolean(activeDef && activeDef.lockBodyTurn);
+    const headLookWeight =
+      activeDef && activeDef.headLookWeight !== undefined
+        ? activeDef.headLookWeight
+        : 1.0;
+
     let ix = 0;
     let iy = 0;
-    if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) iy -= 1;
-    if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) iy += 1;
-    if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) ix -= 1;
-    if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) ix += 1;
+    if (!lockMovement) {
+      if (this.keys.has("KeyW") || this.keys.has("ArrowUp")) iy -= 1;
+      if (this.keys.has("KeyS") || this.keys.has("ArrowDown")) iy += 1;
+      if (this.keys.has("KeyA") || this.keys.has("ArrowLeft")) ix -= 1;
+      if (this.keys.has("KeyD") || this.keys.has("ArrowRight")) ix += 1;
+    }
 
     const len = Math.hypot(ix, iy);
     if (len > 0) {
@@ -588,23 +628,66 @@ export class PlayerPoint {
       const wDir = PERSPECTIVE.screenDirToWorld(ix, iy);
       ix = wDir.x;
       iy = wDir.y;
-      const targetAngle = Math.atan2(iy, ix);
-      const diff = this._normalizeAngleDiff(targetAngle - this.angle);
-      this.angle += diff * (1 - Math.exp(-16 * dt));
+      if (!lockBodyTurn) {
+        const targetAngle = Math.atan2(iy, ix);
+        const diff = this._normalizeAngleDiff(targetAngle - this.angle);
+        this.angle += diff * (1 - Math.exp(-16 * dt));
+      }
     }
 
+    // Rastreamento da cabeça pelo ponteiro do mouse + giro suave do corpo se passar do limite
+    let targetHeadYaw = 0;
+    let targetHeadPitch = 0;
+    if (this.lookTarget.active && headLookWeight > 0.001) {
+      const dxLook = this.lookTarget.x - this.x;
+      const dyLook = this.lookTarget.y - this.y;
+      const distLook = Math.hypot(dxLook, dyLook);
+
+      if (distLook > 0.14) {
+        const desiredWorldYaw = Math.atan2(dyLook, dxLook);
+        let relYaw = this._normalizeAngleDiff(desiredWorldYaw - this.angle);
+
+        const maxHeadYaw = 1.02; // ~58° limite natural do pescoço
+        const turnThreshold = 0.9; // ~51° começa a girar o corpo
+
+        if (len === 0 && !lockBodyTurn && Math.abs(relYaw) > turnThreshold) {
+          const comfortOffset = Math.sign(relYaw) * (turnThreshold * 0.72);
+          const desiredBodyAngle = desiredWorldYaw - comfortOffset;
+          const bodyDiff = this._normalizeAngleDiff(
+            desiredBodyAngle - this.angle,
+          );
+          this.angle += bodyDiff * (1 - Math.exp(-8.5 * dt));
+          relYaw = this._normalizeAngleDiff(desiredWorldYaw - this.angle);
+        }
+
+        targetHeadYaw =
+          Math.max(-maxHeadYaw, Math.min(maxHeadYaw, relYaw)) *
+          headLookWeight;
+
+        if (distLook < 2.2) {
+          targetHeadPitch =
+            0.12 * (1 - distLook / 2.2) * headLookWeight;
+        }
+      }
+    }
+
+    const headSmooth = 1 - Math.exp(-15 * Math.min(0.05, dt));
+    this.anim.headLookYaw +=
+      (targetHeadYaw - this.anim.headLookYaw) * headSmooth;
+    this.anim.headLookPitch +=
+      (targetHeadPitch - this.anim.headLookPitch) * headSmooth;
+
     const isSprint =
-      this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+      !lockMovement &&
+      (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight"));
 
     let maxSpd;
     if (this.physicsEnabled) {
-      // Velocidade física corporal realista a pé (m/s): caminhada natural ~1.95 m/s, corrida ~4.8 m/s
       maxSpd = isSprint ? this.runSpeed : this.walkSpeed;
     } else {
       const visualZoom = zoom * METRIC.VISUAL_ZOOM_RATIO;
       const zoomFactor = Math.max(1, 0.35 / Math.max(0.0005, visualZoom));
-      maxSpd =
-        (isSprint ? this.sprintSpeed : this.baseSpeed) * zoomFactor;
+      maxSpd = (isSprint ? this.sprintSpeed : this.baseSpeed) * zoomFactor;
     }
 
     const accel = 1 - Math.exp(-14 * dt);
@@ -644,184 +727,189 @@ export class PlayerPoint {
       }
     }
 
-    // No modo Pino (sem física), não há colisão com props, prédios nem veículos
     if (this.physicsEnabled) {
       const playerR = this.radius;
 
-    // 1. Colisão com props (postes, semáforos, subestações)
-    if (propColliderGrid) {
-      const near = propColliderGrid.queryBox(
-        this.x - 8,
-        this.x + 8,
-        this.y - 8,
-        this.y + 8,
-      );
-      for (const prop of near) {
-        const col = prop.collider;
-        if (!col) continue;
+      // 1. Colisão com props
+      if (propColliderGrid) {
+        const near = propColliderGrid.queryBox(
+          this.x - 8,
+          this.x + 8,
+          this.y - 8,
+          this.y + 8,
+        );
+        for (const prop of near) {
+          const col = prop.collider;
+          if (!col) continue;
 
-        if (col.type === "circle") {
-          const dx = this.x - prop.x;
-          const dy = this.y - prop.y;
-          const minD = playerR + col.radius;
-          const dSq = dx * dx + dy * dy;
-          if (dSq > 1e-6 && dSq < minD * minD) {
-            const d = Math.sqrt(dSq);
-            this.x = prop.x + (dx / d) * minD;
-            this.y = prop.y + (dy / d) * minD;
-          }
-        } else if (col.type === "dualCircle") {
-          const posts = [
-            [prop.x, prop.y],
-            [prop.x2, prop.y2],
-          ];
-          for (const [px, py] of posts) {
-            const dx = this.x - px;
-            const dy = this.y - py;
+          if (col.type === "circle") {
+            const dx = this.x - prop.x;
+            const dy = this.y - prop.y;
             const minD = playerR + col.radius;
             const dSq = dx * dx + dy * dy;
             if (dSq > 1e-6 && dSq < minD * minD) {
               const d = Math.sqrt(dSq);
-              this.x = px + (dx / d) * minD;
-              this.y = py + (dy / d) * minD;
+              this.x = prop.x + (dx / d) * minD;
+              this.y = prop.y + (dy / d) * minD;
             }
-          }
-        } else if (col.type === "segment") {
-          const abx = prop.x2 - prop.x1;
-          const aby = prop.y2 - prop.y1;
-          const lenSq = abx * abx + aby * aby || 1e-6;
-          const t = Math.max(
-            0,
-            Math.min(
-              1,
-              ((this.x - prop.x1) * abx + (this.y - prop.y1) * aby) /
+          } else if (col.type === "dualCircle") {
+            const posts = [
+              [prop.x, prop.y],
+              [prop.x2, prop.y2],
+            ];
+            for (const [px, py] of posts) {
+              const dx = this.x - px;
+              const dy = this.y - py;
+              const minD = playerR + col.radius;
+              const dSq = dx * dx + dy * dy;
+              if (dSq > 1e-6 && dSq < minD * minD) {
+                const d = Math.sqrt(dSq);
+                this.x = px + (dx / d) * minD;
+                this.y = py + (dy / d) * minD;
+              }
+            }
+          } else if (col.type === "segment") {
+            const abx = prop.x2 - prop.x1;
+            const aby = prop.y2 - prop.y1;
+            const lenSq = abx * abx + aby * aby || 1e-6;
+            const t = Math.max(
+              0,
+              Math.min(
+                1,
+                ((this.x - prop.x1) * abx + (this.y - prop.y1) * aby) /
                 lenSq,
-            ),
-          );
-          const cx = prop.x1 + abx * t;
-          const cy = prop.y1 + aby * t;
-          const dx = this.x - cx;
-          const dy = this.y - cy;
-          const minD = playerR + col.radius;
-          const dSq = dx * dx + dy * dy;
-          if (dSq > 1e-6 && dSq < minD * minD) {
-            const d = Math.sqrt(dSq);
-            this.x = cx + (dx / d) * minD;
-            this.y = cy + (dy / d) * minD;
-          }
-        } else if (col.type === "rect") {
-          const hw = prop.w * 0.5;
-          const hh = prop.h * 0.5;
-          const cx = Math.max(prop.x - hw, Math.min(prop.x + hw, this.x));
-          const cy = Math.max(prop.y - hh, Math.min(prop.y + hh, this.y));
-          const dx = this.x - cx;
-          const dy = this.y - cy;
-          const dSq = dx * dx + dy * dy;
-          if (dSq > 1e-6 && dSq < playerR * playerR) {
-            const d = Math.sqrt(dSq);
-            this.x = cx + (dx / d) * playerR;
-            this.y = cy + (dy / d) * playerR;
-          }
-        }
-      }
-    }
-
-    // 2. Colisão com prédios
-    if (worldConfig && worldConfig.blockGrid) {
-      const isH = worldConfig.mainOrientation === "H";
-      const ps = isH ? this.x : this.y;
-      const pd = isH ? this.y : this.x;
-      const nearBlocks = worldConfig.blockGrid.queryBox(
-        ps - 6,
-        ps + 6,
-        pd - 6,
-        pd + 6,
-      );
-      for (const blk of nearBlocks) {
-        for (const bd of blk.buildings || []) {
-          const bx0 = isH ? bd.s : bd.d;
-          const by0 = isH ? bd.d : bd.s;
-          const bx1 = bx0 + (isH ? bd.w : bd.h);
-          const by1 = by0 + (isH ? bd.h : bd.w);
-
-          const cx = Math.max(bx0, Math.min(bx1, this.x));
-          const cy = Math.max(by0, Math.min(by1, this.y));
-          const dx = this.x - cx;
-          const dy = this.y - cy;
-          const dSq = dx * dx + dy * dy;
-
-          if (dSq < playerR * playerR) {
-            if (dSq > 1e-6) {
+              ),
+            );
+            const cx = prop.x1 + abx * t;
+            const cy = prop.y1 + aby * t;
+            const dx = this.x - cx;
+            const dy = this.y - cy;
+            const minD = playerR + col.radius;
+            const dSq = dx * dx + dy * dy;
+            if (dSq > 1e-6 && dSq < minD * minD) {
+              const d = Math.sqrt(dSq);
+              this.x = cx + (dx / d) * minD;
+              this.y = cy + (dy / d) * minD;
+            }
+          } else if (col.type === "rect") {
+            const hw = prop.w * 0.5;
+            const hh = prop.h * 0.5;
+            const cx = Math.max(
+              prop.x - hw,
+              Math.min(prop.x + hw, this.x),
+            );
+            const cy = Math.max(
+              prop.y - hh,
+              Math.min(prop.y + hh, this.y),
+            );
+            const dx = this.x - cx;
+            const dy = this.y - cy;
+            const dSq = dx * dx + dy * dy;
+            if (dSq > 1e-6 && dSq < playerR * playerR) {
               const d = Math.sqrt(dSq);
               this.x = cx + (dx / d) * playerR;
               this.y = cy + (dy / d) * playerR;
-            } else {
-              const dLeft = Math.abs(this.x - bx0);
-              const dRight = Math.abs(bx1 - this.x);
-              const dTop = Math.abs(this.y - by0);
-              const dBot = Math.abs(by1 - this.y);
-              const m = Math.min(dLeft, dRight, dTop, dBot);
-              if (m === dLeft) this.x = bx0 - playerR;
-              else if (m === dRight) this.x = bx1 + playerR;
-              else if (m === dTop) this.y = by0 - playerR;
-              else this.y = by1 + playerR;
             }
           }
         }
       }
-    }
 
-    // 3. Colisão física com veículos em movimento
-    if (vehicles && vehicles.length > 0) {
-      for (let i = 0; i < vehicles.length; i++) {
-        const v = vehicles[i];
-        const maxSpan = v.length * 0.65 + playerR;
-        const dx = this.x - v.x;
-        const dy = this.y - v.y;
-        if (dx * dx + dy * dy > maxSpan * maxSpan) continue;
+      // 2. Colisão com prédios
+      if (worldConfig && worldConfig.blockGrid) {
+        const isH = worldConfig.mainOrientation === "H";
+        const ps = isH ? this.x : this.y;
+        const pd = isH ? this.y : this.x;
+        const nearBlocks = worldConfig.blockGrid.queryBox(
+          ps - 6,
+          ps + 6,
+          pd - 6,
+          pd + 6,
+        );
+        for (const blk of nearBlocks) {
+          for (const bd of blk.buildings || []) {
+            const bx0 = isH ? bd.s : bd.d;
+            const by0 = isH ? bd.d : bd.s;
+            const bx1 = bx0 + (isH ? bd.w : bd.h);
+            const by1 = by0 + (isH ? bd.h : bd.w);
 
-        const cosA = Math.cos(v.angle);
-        const sinA = Math.sin(v.angle);
-        const localX = dx * cosA + dy * sinA;
-        const localY = -dx * sinA + dy * cosA;
-        const hl = v.length * 0.5;
-        const hw = v.width * 0.5;
+            const cx = Math.max(bx0, Math.min(bx1, this.x));
+            const cy = Math.max(by0, Math.min(by1, this.y));
+            const dx = this.x - cx;
+            const dy = this.y - cy;
+            const dSq = dx * dx + dy * dy;
 
-        const clX = Math.max(-hl, Math.min(hl, localX));
-        const clY = Math.max(-hw, Math.min(hw, localY));
-        const diffX = localX - clX;
-        const diffY = localY - clY;
-        const dSq = diffX * diffX + diffY * diffY;
-
-        if (dSq < playerR * playerR) {
-          const d = Math.sqrt(dSq) || 0.001;
-          const lnx = diffX / d;
-          const lny = diffY / d;
-          const push = playerR - d;
-
-          const wnx = lnx * cosA - lny * sinA;
-          const wny = lnx * sinA + lny * cosA;
-          this.x += wnx * push;
-          this.y += wny * push;
-
-          const vehVx = Math.cos(v.angle) * v.speed + v.impactVx;
-          const vehVy = Math.sin(v.angle) * v.speed + v.impactVy;
-          const relSpeed =
-            (vehVx - this.vx) * wnx + (vehVy - this.vy) * wny;
-
-          if (relSpeed > 1.2 && this.hitCooldown <= 0) {
-            this.hitCooldown = 0.35;
-            this.knockbackVx += wnx * Math.min(18, relSpeed * 1.15);
-            this.knockbackVy += wny * Math.min(18, relSpeed * 1.15);
-            v.speed = Math.max(0, v.speed * 0.72);
-            v.braking = true;
-            if (worldAudio && relSpeed > 3.0) {
-              worldAudio.playCrashSound(this.x, this.y, relSpeed * 0.5);
+            if (dSq < playerR * playerR) {
+              if (dSq > 1e-6) {
+                const d = Math.sqrt(dSq);
+                this.x = cx + (dx / d) * playerR;
+                this.y = cy + (dy / d) * playerR;
+              } else {
+                const dLeft = Math.abs(this.x - bx0);
+                const dRight = Math.abs(bx1 - this.x);
+                const dTop = Math.abs(this.y - by0);
+                const dBot = Math.abs(by1 - this.y);
+                const m = Math.min(dLeft, dRight, dTop, dBot);
+                if (m === dLeft) this.x = bx0 - playerR;
+                else if (m === dRight) this.x = bx1 + playerR;
+                else if (m === dTop) this.y = by0 - playerR;
+                else this.y = by1 + playerR;
+              }
             }
           }
         }
       }
-    }
+
+      // 3. Colisão física com veículos em movimento
+      if (vehicles && vehicles.length > 0) {
+        for (let i = 0; i < vehicles.length; i++) {
+          const v = vehicles[i];
+          const maxSpan = v.length * 0.65 + playerR;
+          const dx = this.x - v.x;
+          const dy = this.y - v.y;
+          if (dx * dx + dy * dy > maxSpan * maxSpan) continue;
+
+          const cosA = Math.cos(v.angle);
+          const sinA = Math.sin(v.angle);
+          const localX = dx * cosA + dy * sinA;
+          const localY = -dx * sinA + dy * cosA;
+          const hl = v.length * 0.5;
+          const hw = v.width * 0.5;
+
+          const clX = Math.max(-hl, Math.min(hl, localX));
+          const clY = Math.max(-hw, Math.min(hw, localY));
+          const diffX = localX - clX;
+          const diffY = localY - clY;
+          const dSq = diffX * diffX + diffY * diffY;
+
+          if (dSq < playerR * playerR) {
+            const d = Math.sqrt(dSq) || 0.001;
+            const lnx = diffX / d;
+            const lny = diffY / d;
+            const push = playerR - d;
+
+            const wnx = lnx * cosA - lny * sinA;
+            const wny = lnx * sinA + lny * cosA;
+            this.x += wnx * push;
+            this.y += wny * push;
+
+            const vehVx = Math.cos(v.angle) * v.speed + v.impactVx;
+            const vehVy = Math.sin(v.angle) * v.speed + v.impactVy;
+            const relSpeed =
+              (vehVx - this.vx) * wnx + (vehVy - this.vy) * wny;
+
+            if (relSpeed > 1.2 && this.hitCooldown <= 0) {
+              this.hitCooldown = 0.35;
+              this.knockbackVx += wnx * Math.min(18, relSpeed * 1.15);
+              this.knockbackVy += wny * Math.min(18, relSpeed * 1.15);
+              v.speed = Math.max(0, v.speed * 0.72);
+              v.braking = true;
+              if (worldAudio && relSpeed > 3.0) {
+                worldAudio.playCrashSound(this.x, this.y, relSpeed * 0.5);
+              }
+            }
+          }
+        }
+      }
     }
 
     const actualMoved = Math.hypot(this.x - this.prevX, this.y - this.prevY);
