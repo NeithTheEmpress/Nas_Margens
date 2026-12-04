@@ -348,15 +348,16 @@ export class PlayerModel3DRenderer {
 
   _drawCuteFoot(ctx, ankleP, heelP, toeP, footHalfW, pal, strokeW) {
     const dir = this._perp(heelP, toeP);
-    const wHeel = footHalfW * 0.72;
-    const wToe = footHalfW * 0.9;
+    const wHeel = footHalfW * 0.62;
+    const wToe = footHalfW * 0.78;
+    const archP = this._lerpPt(heelP, toeP, 0.55);
 
     ctx.fillStyle = pal.shadow;
     ctx.beginPath();
     ctx.moveTo(heelP.u + dir.nx * wHeel, heelP.v + dir.ny * wHeel);
     ctx.quadraticCurveTo(
-      ankleP.u + dir.nx * wToe * 0.9,
-      ankleP.v + dir.ny * wToe * 0.9,
+      archP.u + dir.nx * wToe * 0.88,
+      archP.v + dir.ny * wToe * 0.88,
       toeP.u + dir.nx * wToe,
       toeP.v + dir.ny * wToe,
     );
@@ -369,8 +370,8 @@ export class PlayerModel3DRenderer {
       true,
     );
     ctx.quadraticCurveTo(
-      ankleP.u - dir.nx * wToe * 0.9,
-      ankleP.v - dir.ny * wToe * 0.9,
+      archP.u - dir.nx * wToe * 0.88,
+      archP.v - dir.ny * wToe * 0.88,
       heelP.u - dir.nx * wHeel,
       heelP.v - dir.ny * wHeel,
     );
@@ -387,7 +388,7 @@ export class PlayerModel3DRenderer {
 
     if (strokeW > 0 && pal.outline) {
       ctx.strokeStyle = pal.outline;
-      ctx.lineWidth = strokeW * 0.9;
+      ctx.lineWidth = strokeW * 0.88;
       ctx.stroke();
     }
   }
@@ -1386,6 +1387,8 @@ export class PlayerModel3DRenderer {
     const props = player.bodyMorph.computeProportions();
     const pal = props.traits.palette;
     const anim = player.anim;
+    const pose = anim.pose || {};
+    const h = props.hScale;
 
     const cosA = Math.cos(player.angle);
     const sinA = Math.sin(player.angle);
@@ -1400,37 +1403,74 @@ export class PlayerModel3DRenderer {
     const rightLat =
       -sinA * PERSPECTIVE.COS_YAW - cosA * PERSPECTIVE.SIN_YAW;
 
-    const phase = anim.walkPhase;
-    const stride = anim.strideBlend;
-    const breath = Math.sin(anim.breathPhase) * 0.005 * props.hScale;
-    const bounceZ =
-      Math.abs(Math.sin(phase)) * 0.022 * stride * props.hScale;
-    const hipSwayLat = Math.sin(phase) * 0.01 * stride;
-    const torsoLeanFwd = 0.02 * stride + (anim.isSprinting ? 0.035 : 0);
+    const pelvisZ = (pose.pelvisZ ?? 0) * h;
+    const pelvisLat = (pose.pelvisLat ?? 0) * h;
+    const pelvisYaw = pose.pelvisYaw ?? 0;
+    const pelvisRoll = pose.pelvisRoll ?? 0;
+    const torsoPitch = pose.torsoPitch ?? 0;
+    const torsoYaw = pose.torsoYaw ?? 0;
+    const headPitch = pose.headPitch ?? 0;
+    const hairSway = (pose.hairSway ?? 0) * h;
+    const hairLift = (pose.hairLift ?? 0) * h;
+    const breathVal =
+      pose.breath !== undefined
+        ? pose.breath
+        : 0.5 + 0.5 * Math.sin(anim.breathPhase);
+    const breath = (breathVal - 0.5) * 0.008 * h;
 
+    // Projeção direta no sistema local do chão (z = 0 é exatamente o piso/asfalto!)
     const P = (fwd, lat, z) =>
-      this._projectLocal(fwd, lat, z, cosA, sinA, hipSwayLat, bounceZ);
+      this._projectLocal(fwd, lat, z, cosA, sinA, 0, 0);
 
-    const rim = (fwdDepth, backDepth, latRadius, z, sideDir) =>
-      this._projectTorsoRim(
-        fwdDepth,
-        backDepth,
-        latRadius,
-        z,
-        sideDir,
-        rightFwd,
-        rightLat,
-        cosA,
-        sinA,
-        hipSwayLat,
-        bounceZ,
+    // Projeção com inclinação progressiva de coluna + torção pélvis-ombros para o tronco
+    const spineH = Math.max(0.1, props.zShoulder - props.zHip);
+    const getSpineFrame = (z) => {
+      const dz = Math.max(0, z - props.zHip);
+      const tSpine = Math.min(1.15, dz / spineH);
+      const yaw = pelvisYaw + (torsoYaw - pelvisYaw) * Math.min(1, tSpine);
+      const roll = pelvisRoll * (1 - tSpine * 1.25);
+      const fwdOff = dz * Math.sin(torsoPitch);
+      const latOff = pelvisLat * (1 - tSpine * 0.25);
+      const zOff = pelvisZ - dz * (1 - Math.cos(torsoPitch)) * 0.5;
+      return { yaw, roll, fwdOff, latOff, zOff };
+    };
+
+    const PTorso = (fwd, lat, z) => {
+      const sf = getSpineFrame(z);
+      const cy = Math.cos(sf.yaw);
+      const sy = Math.sin(sf.yaw);
+      return P(
+        sf.fwdOff + fwd * cy - lat * sy,
+        sf.latOff + fwd * sy + lat * cy,
+        z + sf.zOff + lat * Math.sin(-sf.roll),
       );
+    };
 
-    const neckR = props.neckR ?? 0.038 * props.hScale;
+    const rim = (fwdDepth, backDepth, latRadius, z, sideDir) => {
+      const sf = getSpineFrame(z);
+      const dirFwd = sideDir * rightFwd;
+      const dirLat = sideDir * rightLat;
+      const cy = Math.cos(sf.yaw);
+      const sy = Math.sin(sf.yaw);
+      const localDirFwd = dirFwd * cy + dirLat * sy;
+      const localDirLat = -dirFwd * sy + dirLat * cy;
+      const activeFwd = localDirFwd >= 0 ? fwdDepth : backDepth;
+      const denom =
+        Math.hypot(activeFwd * localDirFwd, latRadius * localDirLat) || 1;
+      const lFwd = (activeFwd * activeFwd * localDirFwd) / denom;
+      const lLat = (latRadius * latRadius * localDirLat) / denom;
+      return P(
+        sf.fwdOff + lFwd * cy - lLat * sy,
+        sf.latOff + lFwd * sy + lLat * cy,
+        z + sf.zOff + lLat * Math.sin(-sf.roll),
+      );
+    };
+
+    const neckR = props.neckR ?? 0.038 * h;
     const shFwd = Math.max(neckR * 1.16, props.chestFwd * 0.58);
     const shBack = Math.max(neckR * 1.1, props.chestBack * 0.68);
 
-    // --- 1. Tronco ---
+    // --- 1. Tronco articulado (espinha, torção e contrabalanço) ---
     const rims = {
       shL: rim(
         shFwd,
@@ -1504,66 +1544,69 @@ export class PlayerModel3DRenderer {
       ),
     };
 
-    const chestCenterP = P(torsoLeanFwd * 0.5, 0, props.zBust + breath);
-    const bustFwdPos = torsoLeanFwd + props.bustFwd * 0.76;
-    const bustLP = P(
+    const chestCenterP = PTorso(0, 0, props.zBust + breath);
+    const bustFwdPos = props.bustFwd * 0.76;
+    const bustLP = PTorso(
       bustFwdPos,
       -props.bustLatOffset,
       props.zBust - props.bustRadius * 0.18 + breath,
     );
-    const bustRP = P(
+    const bustRP = PTorso(
       bustFwdPos,
       props.bustLatOffset,
       props.zBust - props.bustRadius * 0.18 + breath,
     );
 
-    const nippleFwd = torsoLeanFwd + props.bustFwd * 0.88;
+    const nippleFwd = props.bustFwd * 0.88;
     const nippleZ =
       props.zBust -
       (props.bustActive ? props.bustRadius * 0.04 : 0) +
       breath;
-    const nippleLP = P(nippleFwd, -props.bustLatOffset, nippleZ);
-    const nippleRP = P(nippleFwd, props.bustLatOffset, nippleZ);
+    const nippleLP = PTorso(nippleFwd, -props.bustLatOffset, nippleZ);
+    const nippleRP = PTorso(nippleFwd, props.bustLatOffset, nippleZ);
 
-    const crotchP = P(props.pelvisFwd * 0.46, 0, props.zCrotch);
-    const pelvisBaseP = P(
+    const crotchP = PTorso(props.pelvisFwd * 0.46, 0, props.zCrotch);
+    const pelvisBaseP = PTorso(
       props.pelvisFwd * 0.76,
       0,
-      props.zCrotch + 0.042 * props.hScale,
+      props.zCrotch + 0.042 * h,
     );
-    const pelvisTipP = P(
+    const pelvisTipP = PTorso(
       props.pelvisFwd * 1.02,
       0,
-      props.zCrotch + 0.032 * props.hScale - props.pelvicLen,
+      props.zCrotch + 0.032 * h - props.pelvicLen,
     );
-    const testisLP = P(
+    const testisLP = PTorso(
       props.pelvisFwd * 0.7,
       -props.pelvicR * 0.82,
-      props.zCrotch + 0.014 * props.hScale,
+      props.zCrotch + 0.014 * h,
     );
-    const testisRP = P(
+    const testisRP = PTorso(
       props.pelvisFwd * 0.7,
       props.pelvicR * 0.82,
-      props.zCrotch + 0.014 * props.hScale,
+      props.zCrotch + 0.014 * h,
     );
 
-    const neckBaseP = P(
-      torsoLeanFwd * 0.85 + 0.002,
-      0,
-      props.zNeckBase + breath,
-    );
-    const neckTopP = P(torsoLeanFwd + 0.006, 0, props.zNeckTop + breath);
-    const headFwd = torsoLeanFwd + 0.008;
-    const headP = P(headFwd, 0, props.zHeadCenter + breath);
+    const neckBaseP = PTorso(0.002, 0, props.zNeckBase + breath);
+    const neckTopP = PTorso(0.006, 0, props.zNeckTop + breath);
+
+    // Cabeça estabilizada contra a inclinação do tronco
+    const headPitchWorld = torsoPitch + headPitch;
+    const headNeckFwd = 0.008 + Math.sin(headPitchWorld) * props.headRy * 0.12;
+    const headP = PTorso(headNeckFwd, 0, props.zHeadCenter + breath);
 
     // --- 2. Rosto ---
-    const eyeFwd = headFwd + props.headRx * 0.76;
-    const eyeZ = props.zHeadCenter - props.headRy * 0.06 + breath;
+    const eyeFwd = headNeckFwd + props.headRx * 0.76 * Math.cos(headPitch);
+    const eyeZ =
+      props.zHeadCenter -
+      props.headRy * 0.06 -
+      Math.sin(headPitch) * props.headRx * 0.45 +
+      breath;
     const eyeLat = props.headRx * 0.4;
-    const eyeLP = P(eyeFwd, -eyeLat, eyeZ);
-    const eyeRP = P(eyeFwd, eyeLat, eyeZ);
-    const mouthP = P(
-      headFwd + props.headRx * 0.84,
+    const eyeLP = PTorso(eyeFwd, -eyeLat, eyeZ);
+    const eyeRP = PTorso(eyeFwd, eyeLat, eyeZ);
+    const mouthP = PTorso(
+      headNeckFwd + props.headRx * 0.84,
       0,
       props.zHeadCenter - props.headRy * 0.48 + breath,
     );
@@ -1571,46 +1614,46 @@ export class PlayerModel3DRenderer {
     // --- 3. Cabelo 3D ---
     const hairStyle = props.traits.hairStyle;
     const hairCfg = props.hairConfig;
-    const swayU =
-      Math.sin(phase - 0.7) * 0.022 * stride + anim.turnLean * 0.12;
+    const swayU = hairSway + anim.turnLean * 0.12;
     const botHairZ =
       Math.max(
         props.zWaist - 0.04,
-        props.zHeadCenter - props.hairDropLen,
+        props.zHeadCenter - props.hairDropLen + hairLift * 0.45,
       ) + breath;
 
-    const foreheadP = P(
-      headFwd + props.headRx * 0.88,
+    const foreheadP = PTorso(
+      headNeckFwd + props.headRx * 0.88,
       0,
       props.zHeadCenter + props.headRy * 0.25 + breath,
     );
-    const occiputP = P(
-      headFwd - props.headRx * 1.09,
+    const occiputP = PTorso(
+      headNeckFwd - props.headRx * 1.09,
       0,
       props.zHeadCenter + breath,
     );
-    const templeBackLP = P(
-      headFwd - props.headRx * 0.05,
+    const templeBackLP = PTorso(
+      headNeckFwd - props.headRx * 0.05,
       -props.headRx * 1.08,
       props.zHeadCenter + breath,
     );
-    const templeBackRP = P(
-      headFwd - props.headRx * 0.05,
+    const templeBackRP = PTorso(
+      headNeckFwd - props.headRx * 0.05,
       props.headRx * 1.08,
       props.zHeadCenter + breath,
     );
-    const hairBotLP = P(
-      headFwd - props.headRx * 0.22 - stride * 0.03,
+    const hairBackTrail = hairLift * 1.15;
+    const hairBotLP = PTorso(
+      headNeckFwd - props.headRx * 0.22 - hairBackTrail,
       -props.headRx * 1.05,
       botHairZ,
     );
-    const hairBotRP = P(
-      headFwd - props.headRx * 0.22 - stride * 0.03,
+    const hairBotRP = PTorso(
+      headNeckFwd - props.headRx * 0.22 - hairBackTrail,
       props.headRx * 1.05,
       botHairZ,
     );
-    const hairBotCenterP = P(
-      headFwd - props.headRx * 1.02 - stride * 0.05,
+    const hairBotCenterP = PTorso(
+      headNeckFwd - props.headRx * 1.02 - hairBackTrail * 1.35,
       0,
       botHairZ,
     );
@@ -1622,41 +1665,87 @@ export class PlayerModel3DRenderer {
     const lockDepthR =
       Math.cos(sideAngleR) * facingCam + Math.sin(sideAngleR) * sideCam;
 
-    // --- 4. Pernas ---
-    const buildLeg = (sideSign, legPhase) => {
-      const swing = Math.sin(legPhase) * stride;
-      const lift = Math.max(0, Math.cos(legPhase)) * stride;
-      const hipLat = sideSign * props.hipHalfSpan * 0.95;
+    // --- 4. Pernas com Cinemática Inversa Analítica (2 ossos) + Contato Calcanhar-Ponta ---
+    const buildLegIK = (sideSign) => {
+      const isLeft = sideSign < 0;
+      const hipBaseLat = sideSign * props.hipHalfSpan * 0.94;
+      const hipFwd = -hipBaseLat * Math.sin(pelvisYaw);
+      const hipLat = pelvisLat + hipBaseLat * Math.cos(pelvisYaw);
+      const hipZ =
+        props.zHip +
+        pelvisZ +
+        hipBaseLat * Math.sin(-pelvisRoll) +
+        0.004 * h;
 
-      const hipP = P(0, hipLat, props.zHip + 0.004 * props.hScale);
-      const kneeFwd =
-        swing * 0.16 * props.hScale + lift * 0.085 * props.hScale;
-      const kneeZ = props.zKnee + lift * 0.055 * props.hScale;
+      const footFwd = (isLeft ? pose.footLFwd ?? 0 : pose.footRFwd ?? 0) * h;
+      const footZ = Math.max(
+        0,
+        (isLeft ? pose.footLZ ?? 0 : pose.footRZ ?? 0) * h,
+      );
+      const footPitch = isLeft ? pose.footLPitch ?? 0 : pose.footRPitch ?? 0;
+      const footLatNorm = isLeft
+        ? pose.footLLat ?? -0.94
+        : pose.footRLat ?? 0.94;
+      const footLat = footLatNorm * props.hipHalfSpan;
 
-      let ankleFwd =
-        swing * 0.21 * props.hScale - lift * 0.07 * props.hScale;
-      let ankleZ = props.zAnkle + lift * 0.085 * props.hScale;
-      const df = ankleFwd - kneeFwd;
-      const dz = ankleZ - kneeZ;
-      const curShin = Math.hypot(df, dz) || 1e-4;
-      ankleFwd = kneeFwd + (df / curShin) * props.shinLen;
-      ankleZ = Math.max(
-        props.footH * 0.65,
-        kneeZ + (dz / curShin) * props.shinLen,
-      );
+      const soleH = props.footH * 0.96;
+      const soleBase = 0.011 * h;
+      const ankleH = soleH - soleBase;
+      const heelBack = 0.02 * h;
+      const toeFront = 0.076 * h;
+      const footSpan = heelBack + toeFront;
 
-      const kneeP = P(kneeFwd, hipLat * 0.94, kneeZ);
-      const ankleP = P(ankleFwd, hipLat * 0.9, ankleZ);
-      const heelP = P(
-        ankleFwd - 0.024 * props.hScale,
-        hipLat * 0.9,
-        Math.max(0.012, ankleZ - props.footH * 0.6),
+      let heelFwd, heelZ, toeFwd, toeZ, ankleFwd, ankleZ;
+      if (footPitch >= 0) {
+        const c = Math.cos(footPitch);
+        const s = Math.sin(footPitch);
+        heelFwd = footFwd - heelBack;
+        heelZ = footZ + soleBase;
+        ankleFwd = heelFwd + c * heelBack - s * ankleH;
+        ankleZ = heelZ + s * heelBack + c * ankleH;
+        toeFwd = heelFwd + c * footSpan;
+        toeZ = heelZ + s * footSpan;
+      } else {
+        const phi = -footPitch;
+        const c = Math.cos(phi);
+        const s = Math.sin(phi);
+        toeFwd = footFwd + toeFront;
+        toeZ = footZ + soleBase;
+        heelFwd = toeFwd - c * footSpan;
+        heelZ = toeZ + s * footSpan;
+        ankleFwd = toeFwd - c * toeFront + s * ankleH;
+        ankleZ = toeZ + s * toeFront + c * ankleH;
+      }
+
+      const dFwd = ankleFwd - hipFwd;
+      const dZ = ankleZ - hipZ;
+      const L1 = props.thighLen;
+      const L2 = props.shinLen;
+      const rawDist = Math.hypot(dFwd, dZ) || 1e-4;
+      const minD = Math.abs(L1 - L2) + 0.02 * h;
+      const maxD = (L1 + L2) * 0.996;
+      const dSag = Math.max(minD, Math.min(maxD, rawDist));
+
+      const uFwd = dFwd / rawDist;
+      const uZ = dZ / rawDist;
+      const cosAlpha = Math.max(
+        -1,
+        Math.min(1, (L1 * L1 + dSag * dSag - L2 * L2) / (2 * L1 * dSag)),
       );
-      const toeP = P(
-        ankleFwd + props.footLen * 0.56,
-        hipLat * 0.9,
-        Math.max(0.012, ankleZ - props.footH * 0.66 + lift * 0.015),
-      );
+      const sinAlpha = Math.sqrt(Math.max(0, 1 - cosAlpha * cosAlpha));
+      // Normal sagital à frente (joelho dobra sempre para frente)
+      const pFwd = -uZ;
+      const pZ = uFwd;
+
+      const kneeFwd = hipFwd + L1 * (uFwd * cosAlpha + pFwd * sinAlpha);
+      const kneeZ = hipZ + L1 * (uZ * cosAlpha + pZ * sinAlpha);
+      const kneeLat = hipLat * 0.54 + footLat * 0.46 + sideSign * 0.004 * h;
+
+      const hipP = P(hipFwd, hipLat, hipZ);
+      const kneeP = P(kneeFwd, kneeLat, kneeZ);
+      const ankleP = P(ankleFwd, footLat, ankleZ);
+      const heelP = P(heelFwd, footLat, heelZ);
+      const toeP = P(toeFwd, footLat, toeZ);
 
       return {
         hipP,
@@ -1668,38 +1757,50 @@ export class PlayerModel3DRenderer {
       };
     };
 
-    const legL = buildLeg(-1, phase);
-    const legR = buildLeg(1, phase + Math.PI);
+    const legL = buildLegIK(-1);
+    const legR = buildLegIK(1);
 
-    // --- 5. Braços ---
-    const buildArm = (sideSign, armPhase, isFarInProfile) => {
-      const swing = Math.sin(armPhase) * stride;
-      const latFactor = isFarInProfile ? 0.72 : 0.98;
-      const shoulderLat = sideSign * (props.chestHalfW * latFactor);
-      const armShFwd = torsoLeanFwd * 0.7;
-      const shZ =
-        (isFarInProfile
-          ? props.zChest
-          : props.zShoulder - 0.015 * props.hScale) + breath;
+    // --- 5. Braços com Cinemática Direta (FK) preservando comprimento exato dos ossos ---
+    const buildArmFK = (sideSign, isFarInProfile) => {
+      const isLeft = sideSign < 0;
+      const swingAng = isLeft ? pose.armLSwing ?? 0 : pose.armRSwing ?? 0;
+      const elbowBend = Math.max(
+        0.08,
+        isLeft ? pose.armLElbow ?? 0.16 : pose.armRElbow ?? 0.16,
+      );
+      const latFactor = isFarInProfile ? 0.74 : 0.98;
+      const shoulderLatLocal = sideSign * (props.chestHalfW * latFactor);
+      const shZLocal =
+        (isFarInProfile ? props.zChest : props.zShoulder - 0.015 * h) + breath;
 
-      const elbowFwd = armShFwd + swing * 0.115 * props.hScale - 0.008;
-      const elbowLat = shoulderLat + sideSign * (0.036 + stride * 0.008);
-      const elbowZ = shZ - props.upperArmLen * 0.94;
+      const sf = getSpineFrame(shZLocal);
+      const cy = Math.cos(sf.yaw);
+      const sy = Math.sin(sf.yaw);
+      const shFwd = sf.fwdOff - shoulderLatLocal * sy;
+      const shLat = sf.latOff + shoulderLatLocal * cy;
+      const shZ = shZLocal + sf.zOff + shoulderLatLocal * Math.sin(-sf.roll);
 
-      const bendFwd = 0.02 + Math.max(0, swing) * 0.085 * props.hScale;
-      const wristFwd = elbowFwd + bendFwd + swing * 0.085 * props.hScale;
-      const wristLat = elbowLat + sideSign * 0.014;
-      const wristZ =
-        elbowZ - props.forearmLen * 0.92 + Math.max(0, swing) * 0.035;
+      const abduct = 0.09 + Math.abs(swingAng) * 0.04;
+      const uLen = props.upperArmLen;
+      const fLen = props.forearmLen;
 
-      const shoulderP = P(armShFwd, shoulderLat, shZ);
+      const elbowFwd = shFwd + uLen * Math.sin(swingAng);
+      const elbowLat = shLat + sideSign * uLen * Math.sin(abduct);
+      const elbowZ = shZ - uLen * Math.cos(swingAng) * Math.cos(abduct);
+
+      const forearmAng = swingAng + elbowBend;
+      const wristFwd = elbowFwd + fLen * Math.sin(forearmAng);
+      const wristLat = elbowLat - sideSign * 0.012 * elbowBend * h;
+      const wristZ = elbowZ - fLen * Math.cos(forearmAng);
+
+      const handFwd = wristFwd + props.handLen * 0.54 * Math.sin(forearmAng);
+      const handLat = wristLat;
+      const handZ = wristZ - props.handLen * 0.54 * Math.cos(forearmAng);
+
+      const shoulderP = P(shFwd, shLat, shZ);
       const elbowP = P(elbowFwd, elbowLat, elbowZ);
       const wristP = P(wristFwd, wristLat, wristZ);
-      const handP = P(
-        wristFwd + bendFwd * 0.22,
-        wristLat,
-        wristZ - props.handLen * 0.52,
-      );
+      const handP = P(handFwd, handLat, handZ);
 
       return {
         shoulderP,
@@ -1712,8 +1813,8 @@ export class PlayerModel3DRenderer {
 
     const rightIsNear = sideCam >= 0;
     const inProfile = Math.abs(sideCam) > 0.35;
-    const armL = buildArm(-1, phase + Math.PI, inProfile && rightIsNear);
-    const armR = buildArm(1, phase, inProfile && !rightIsNear);
+    const armL = buildArmFK(-1, inProfile && rightIsNear);
+    const armR = buildArmFK(1, inProfile && !rightIsNear);
 
     const strokeW = Math.max(
       0.006,

@@ -849,7 +849,16 @@ export class GameCore {
   }
 
   _bindSharedInputHygiene() {
+    window.addEventListener("pointerdown", () => {
+      if (this.audio && !this.audio.isUnlocked) {
+        this.audio.unlock();
+      }
+    });
+
     window.addEventListener("keydown", (e) => {
+      if (this.audio && !this.audio.isUnlocked) {
+        this.audio.unlock();
+      }
       if (e.code === "ControlLeft") {
         this.leftCtrlPressed = true;
       }

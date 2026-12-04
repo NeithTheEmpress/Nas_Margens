@@ -5648,7 +5648,9 @@ export class Renderer {
       ctx.restore();
     }
 
-    // Sombra suave centralizada exatamente sob os pés
+    // Sombra suave centralizada exatamente sob os pés (reage sutilmente à altura da pelve no passo)
+    const pelvisZNorm = show3DModel && p.anim && p.anim.pose ? p.anim.pose.pelvisZ || 0 : 0;
+    const shadowLiftScale = Math.max(0.84, Math.min(1.08, 1 - pelvisZNorm * 1.4));
     ctx.fillStyle = show3DModel
       ? "rgba(0, 0, 0, 0.22)"
       : "rgba(0, 0, 0, 0.36)";
@@ -5656,8 +5658,8 @@ export class Renderer {
     ctx.ellipse(
       0,
       0.02,
-      show3DModel ? 0.24 : r * 0.85,
-      show3DModel ? 0.15 : r * 0.62,
+      show3DModel ? 0.24 * shadowLiftScale : r * 0.85,
+      show3DModel ? 0.15 * shadowLiftScale : r * 0.62,
       0,
       0,
       Math.PI * 2,

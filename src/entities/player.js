@@ -1,6 +1,12 @@
 import { METRIC, CONSTANTS } from "../core/global_constants.js";
 import { GeoUtils } from "../core/math_utils.js";
 import { PERSPECTIVE } from "../core/perspective.js";
+import {
+  PLAYER_ANIMATIONS,
+  PlayerAnimationController,
+} from "./player_animations.js";
+
+export { PLAYER_ANIMATIONS, PlayerAnimationController };
 
 export class PlayerSystemRegistry {
   constructor(owner) {
@@ -409,6 +415,8 @@ export class PlayerPoint {
     this.angle = Math.PI * 0.5;
     this.baseSpeed = 35;
     this.sprintSpeed = 160;
+    this.walkSpeed = 1.95;
+    this.runSpeed = 4.8;
     this.keys = new Set();
     this.pulse = 0;
     this.hitBarrier = false;
@@ -427,8 +435,14 @@ export class PlayerPoint {
     this.radius = props.colliderRadius;
     this.hitCooldown = 0;
 
+    // Controlador procedural data-driven de animações (PLAYER_ANIMATIONS)
+    this.animController = new PlayerAnimationController(PLAYER_ANIMATIONS);
+    this.animEvents = [];
+
     // Estado procedural de animação 3D
     this.anim = {
+      activeId: "idle",
+      pose: this.animController.pose,
       walkPhase: 0,
       strideBlend: 0,
       breathPhase: 0,
@@ -440,6 +454,17 @@ export class PlayerPoint {
       turnLean: 0,
       prevAngle: this.angle,
     };
+  }
+
+  playAnimation(id, opts = {}) {
+    return this.animController.play(id, opts);
+  }
+
+  consumeAnimEvents() {
+    if (this.animEvents.length === 0) return [];
+    const copy = this.animEvents.slice();
+    this.animEvents.length = 0;
+    return copy;
   }
 
   setPhysicsEnabled(enabled) {
@@ -462,39 +487,48 @@ export class PlayerPoint {
     return a;
   }
 
-  _updateAnimationState(dt, isSprint) {
+  _updateAnimationState(dt, isSprint, actualMoved = 0, hScale = 1.0) {
     const safeDt = Math.min(0.05, Math.max(0.0001, dt));
-    const speed = Math.hypot(this.vx, this.vy);
-    const refWalkSpeed = this.physicsEnabled ? 4.6 : 18.0;
-    const speedRatio = Math.min(2.1, speed / Math.max(0.5, refWalkSpeed));
+    const cmdSpeed = Math.hypot(this.vx, this.vy);
+    const actualSpeed = actualMoved / safeDt;
+    const effectiveSpeed = this.physicsEnabled
+      ? Math.min(cmdSpeed, actualSpeed)
+      : cmdSpeed;
 
-    this.anim.isMoving = speed > 0.22;
+    const refWalkSpeed = this.physicsEnabled ? this.walkSpeed : 18.0;
+    const speedRatio = Math.min(2.6, effectiveSpeed / Math.max(0.5, refWalkSpeed));
+
+    this.anim.isMoving = effectiveSpeed > 0.15;
     this.anim.isSprinting = Boolean(isSprint && this.anim.isMoving);
     this.anim.speedNorm +=
-      (Math.min(1.65, speedRatio) - this.anim.speedNorm) *
+      (Math.min(2.0, speedRatio) - this.anim.speedNorm) *
       (1 - Math.exp(-12 * safeDt));
 
     const targetStride = this.anim.isMoving
-      ? Math.min(1.25, Math.max(0.2, speedRatio))
+      ? Math.min(1.35, Math.max(0.25, speedRatio))
       : 0;
     this.anim.strideBlend +=
       (targetStride - this.anim.strideBlend) *
       (1 - Math.exp(-11 * safeDt));
 
-    if (this.anim.isMoving) {
-      const cycleRate = this.physicsEnabled
-        ? 2.25 + speed * 1.18
-        : 4.5 + Math.min(8.0, speed * 0.14);
-      this.anim.walkPhase =
-        (this.anim.walkPhase + safeDt * cycleRate) % (Math.PI * 2);
-    } else {
-      // Retorna suavemente à postura neutra parada
-      const sinP = Math.sin(this.anim.walkPhase);
-      if (Math.abs(sinP) > 0.01) {
-        this.anim.walkPhase += safeDt * (sinP > 0 ? -3.5 : 3.5);
-      }
+    this.animController.update(safeDt, {
+      speed: effectiveSpeed,
+      distanceMoved: this.physicsEnabled ? actualMoved : cmdSpeed * safeDt,
+      isSprint,
+      hScale,
+    });
+
+    const newEvents = this.animController.consumeEvents();
+    for (let i = 0; i < newEvents.length; i++) {
+      this.animEvents.push(newEvents[i]);
+    }
+    if (this.animEvents.length > 16) {
+      this.animEvents.splice(0, this.animEvents.length - 16);
     }
 
+    this.anim.activeId = this.animController.activeId;
+    this.anim.pose = this.animController.pose;
+    this.anim.walkPhase = this.animController.locomotionPhase * Math.PI * 2;
     this.anim.breathPhase =
       (this.anim.breathPhase + safeDt * 2.1) % (Math.PI * 2);
 
@@ -564,8 +598,8 @@ export class PlayerPoint {
 
     let maxSpd;
     if (this.physicsEnabled) {
-      // Velocidade física corporal realista a pé (m/s)
-      maxSpd = isSprint ? 9.5 : 4.6;
+      // Velocidade física corporal realista a pé (m/s): caminhada natural ~1.95 m/s, corrida ~4.8 m/s
+      maxSpd = isSprint ? this.runSpeed : this.walkSpeed;
     } else {
       const visualZoom = zoom * METRIC.VISUAL_ZOOM_RATIO;
       const zoomFactor = Math.max(1, 0.35 / Math.max(0.0005, visualZoom));
@@ -589,9 +623,6 @@ export class PlayerPoint {
       this.knockbackVy = 0;
     }
 
-    this._updateAnimationState(dt, isSprint);
-    this.systems.update(dt, { worldConfig, worldAudio, zoom });
-
     this.hitBarrier = false;
     if (cityPolygon && cityPolygon.length >= 3) {
       const constrained = this.constrainToCityBarrier(
@@ -614,11 +645,8 @@ export class PlayerPoint {
     }
 
     // No modo Pino (sem física), não há colisão com props, prédios nem veículos
-    if (!this.physicsEnabled) {
-      return;
-    }
-
-    const playerR = this.radius;
+    if (this.physicsEnabled) {
+      const playerR = this.radius;
 
     // 1. Colisão com props (postes, semáforos, subestações)
     if (propColliderGrid) {
@@ -794,6 +822,11 @@ export class PlayerPoint {
         }
       }
     }
+    }
+
+    const actualMoved = Math.hypot(this.x - this.prevX, this.y - this.prevY);
+    this._updateAnimationState(dt, isSprint, actualMoved, props.hScale);
+    this.systems.update(dt, { worldConfig, worldAudio, zoom });
   }
 
   constrainToCityBarrier(px, py, poly, bufferMeters) {

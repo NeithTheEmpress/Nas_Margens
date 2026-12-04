@@ -21,9 +21,7 @@ export class WorldAudioDirector {
     this.substationVoices = new Map();
     this.ambienceVoice = null;
 
-    this._footstepAccumDist = 0;
-    this._lastPlayerX = 0;
-    this._lastPlayerY = 0;
+    this._footstepCooldownTimer = 0;
     this._poolTimer = 0;
 
     this.MAX_ENGINE_VOICES = 10;
@@ -50,8 +48,6 @@ export class WorldAudioDirector {
     this.pedNetwork = pedNetwork;
     this.trafficAI = trafficAI;
     this.environment = environment;
-    this._lastPlayerX = 0;
-    this._lastPlayerY = 0;
   }
 
   reset() {
@@ -69,7 +65,7 @@ export class WorldAudioDirector {
       this.ambienceVoice.stop(0.25);
       this.ambienceVoice = null;
     }
-    this._footstepAccumDist = 0;
+    this._footstepCooldownTimer = 0;
   }
 
   segmentIntersectsRect(s0, d0, s1, d1, rs, rd, rw, rh) {
@@ -195,7 +191,13 @@ export class WorldAudioDirector {
   }
 
   update(dt, player, camera, timeScale = 1.0) {
-    if (!this.audio.isUnlocked || !this.worldConfig || !player) return;
+    if (!this.worldConfig || !player) return;
+    if (!this.audio.isUnlocked) {
+      if (typeof player.consumeAnimEvents === "function") {
+        player.consumeAnimEvents();
+      }
+      return;
+    }
 
     this.updateAmbienceBed(player, camera);
 
@@ -321,52 +323,62 @@ export class WorldAudioDirector {
   }
 
   updatePlayerFootsteps(dt, player, camera) {
-    const moved = Math.hypot(
-      player.x - this._lastPlayerX,
-      player.y - this._lastPlayerY,
-    );
-    this._lastPlayerX = player.x;
-    this._lastPlayerY = player.y;
+    this._footstepCooldownTimer = Math.max(0, this._footstepCooldownTimer - dt);
+
+    const events =
+      typeof player.consumeAnimEvents === "function"
+        ? player.consumeAnimEvents()
+        : [];
+    if (events.length === 0) return;
 
     const visZoom = camera ? camera.getVisualZoom() : 0.11;
-    const speed = Math.hypot(player.vx, player.vy);
+    if (visZoom < 0.035) return;
 
-    if (visZoom < 0.035 || speed < 1.2 || moved <= 0) {
-      this._footstepAccumDist = 0;
-      return;
-    }
-
-    const strideMeters = Math.max(1.1, Math.min(18, speed * 0.14));
-    this._footstepAccumDist += moved;
-
-    if (this._footstepAccumDist >= strideMeters) {
-      this._footstepAccumDist = 0;
-      let preset = "footstep_grass";
-      let sub = "INTERIOR";
-
-      if (this.pedNetwork) {
-        const cls = this.pedNetwork.classifyPoint(player.x, player.y);
-        if (cls.isSafe) {
-          preset = "footstep_sidewalk";
-          sub = "SIDEWALK";
-        } else if (
-          this.chunkManager &&
-          this.chunkManager.isPointOnRoad(player.x, player.y, 0.5)
-        ) {
-          preset = "footstep_asphalt";
-          sub = "ASPHALT";
-        }
+    let stepEvent = null;
+    for (let i = 0; i < events.length; i++) {
+      if (events[i] && events[i].type === "footstep") {
+        stepEvent = events[i];
       }
-
-      this.audio.playProcedural(preset, "FOOTSTEPS", {
-        x: player.x,
-        y: player.y,
-        volume: 0.32,
-        priority: 40,
-        subcategory: sub,
-        autoOcclusion: false,
-      });
     }
+    if (!stepEvent || this._footstepCooldownTimer > 0) return;
+
+    this._footstepCooldownTimer = 0.095;
+
+    let preset = "footstep_grass";
+    let sub = "INTERIOR";
+
+    if (this.pedNetwork) {
+      const cls = this.pedNetwork.classifyPoint(player.x, player.y);
+      if (cls.isSafe && cls.zoneType !== "CROSSWALK") {
+        preset = "footstep_sidewalk";
+        sub = "SIDEWALK";
+      } else if (
+        cls.zoneType === "CROSSWALK" ||
+        (this.chunkManager &&
+          this.chunkManager.isPointOnRoad(player.x, player.y, 0.5))
+      ) {
+        preset = "footstep_asphalt";
+        sub = "ASPHALT";
+      }
+    } else if (
+      this.chunkManager &&
+      this.chunkManager.isPointOnRoad(player.x, player.y, 0.5)
+    ) {
+      preset = "footstep_asphalt";
+      sub = "ASPHALT";
+    }
+
+    const intensity = Math.max(0.45, Math.min(1.25, stepEvent.intensity ?? 0.9));
+    this.audio.playProcedural(preset, "FOOTSTEPS", {
+      x: player.x,
+      y: player.y,
+      volume: 0.28 * intensity,
+      priority: 40,
+      subcategory: sub,
+      autoOcclusion: false,
+      foot: stepEvent.foot || "left",
+      intensity,
+    });
   }
 
   playCrashSound(x, y, impactSpeed) {

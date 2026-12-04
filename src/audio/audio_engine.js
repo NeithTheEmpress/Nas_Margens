@@ -773,17 +773,26 @@ export class ProceduralSoundFactory {
       case "footstep_grass": {
         const isGrass = presetName === "footstep_grass";
         const isSidewalk = presetName === "footstep_sidewalk";
-        const dur = isGrass ? 0.19 : 0.14;
+        const footBias = opts.foot === "right" ? 1.05 : 0.96;
+        const pitchJitter = footBias * (0.96 + Math.random() * 0.08);
+        const intensity = Math.max(0.45, Math.min(1.35, opts.intensity ?? 0.9));
+        const dur = isGrass ? 0.18 : 0.135;
 
         if (!isGrass) {
           const sub = voice.registerSourceNode(ctx.createOscillator());
           const subG = voice.registerAuxNode(ctx.createGain());
           sub.type = "sine";
-          const f0 = isSidewalk ? 155 : 120;
+          const f0 = (isSidewalk ? 162 : 124) * pitchJitter;
           sub.frequency.setValueAtTime(f0, now);
-          sub.frequency.exponentialRampToValueAtTime(46, now + 0.065);
-          subG.gain.setValueAtTime(isSidewalk ? 0.36 : 0.42, now);
-          subG.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+          sub.frequency.exponentialRampToValueAtTime(
+            44 * footBias,
+            now + 0.06,
+          );
+          subG.gain.setValueAtTime(
+            (isSidewalk ? 0.35 : 0.42) * intensity,
+            now,
+          );
+          subG.gain.exponentialRampToValueAtTime(0.001, now + 0.078);
           sub.connect(subG);
           subG.connect(voice.voiceInput);
           sub.start(now);
@@ -795,11 +804,15 @@ export class ProceduralSoundFactory {
         const bp = voice.registerAuxNode(ctx.createBiquadFilter());
         bp.type = "bandpass";
         bp.frequency.value =
-          (isGrass ? 2400 : isSidewalk ? 1750 : 1250) +
-          Math.random() * 300;
-        bp.Q.value = isGrass ? 0.8 : 1.3;
+          ((isGrass ? 2450 : isSidewalk ? 1820 : 1280) +
+            Math.random() * 240) *
+          pitchJitter;
+        bp.Q.value = isGrass ? 0.8 : 1.35;
         const gritG = voice.registerAuxNode(ctx.createGain());
-        gritG.gain.setValueAtTime(isGrass ? 0.22 : 0.3, now);
+        gritG.gain.setValueAtTime(
+          (isGrass ? 0.22 : 0.29) * intensity,
+          now,
+        );
         gritG.gain.exponentialRampToValueAtTime(0.001, now + dur);
 
         grit.connect(bp);
@@ -808,7 +821,7 @@ export class ProceduralSoundFactory {
 
         grit.start(now, Math.random() * 0.5);
         grit.stop(now + dur);
-        voice.fadeIn(0.004);
+        voice.fadeIn(0.003);
         return true;
       }
 
