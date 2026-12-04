@@ -500,3 +500,29 @@ body[data-file-protocol="true"] .nm-local-notice {
   font-size: 12px;
   user-select: text;
 }
+
+.nm-phone-panel {
+  transition:
+    opacity 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+    visibility 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  transform: translateY(0) scale(1);
+}
+
+.nm-phone-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(16px) scale(0.97);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nm-overlay-fade,
+  .nm-phone-panel,
+  .nm-logo-wrap,
+  .nm-menu-btn,
+  .nm-trans-symbol {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

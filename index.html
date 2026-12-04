@@ -36,8 +36,8 @@
       })();
     </script>
   </head>
-  <body data-state="title" class="text-slate-100 antialiased">
-    <canvas id="worldCanvas" data-game-hud class="hidden"></canvas>
+  <body data-state="title" data-mode="title" class="text-slate-100 antialiased">
+    <canvas id="worldCanvas" class="hidden"></canvas>
 
     <div
       data-game-hud
@@ -259,6 +259,16 @@
       </div>
 
       <div class="flex flex-wrap justify-end gap-1.5">
+        <button
+          id="enterPreviewBtn"
+          type="button"
+          class="bg-emerald-600/90 hover:bg-emerald-500 border border-emerald-400/50 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-lg flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+        >
+          <svg viewBox="0 0 16 16" class="w-3.5 h-3.5 fill-current" aria-hidden="true">
+            <path d="M4 3.2v9.6L12.5 8 4 3.2z" />
+          </svg>
+          Preview HUD
+        </button>
         <button
           id="toggleDebugBtn"
           class="bg-slate-950/85 hover:bg-slate-900 backdrop-blur-md border border-slate-700/60 rounded-xl px-2.5 py-1.5 text-[11px] font-medium text-slate-300 shadow-lg flex items-center gap-1.5 transition"
@@ -676,6 +686,222 @@
         <span><strong class="text-purple-300">G:</strong> Debug Completo</span>
         <span class="text-slate-600">•</span>
         <span><strong class="text-amber-300">M:</strong> Áudio</span>
+      </div>
+    </div>
+
+    <!-- Clean Simulation / Preview HUD -->
+    <div
+      id="simHudRoot"
+      data-sim-hud
+      class="hidden fixed inset-0 z-20 pointer-events-none select-none"
+    >
+      <div class="fixed top-4 left-4 pointer-events-auto">
+        <div
+          class="bg-[#0b0f17]/80 border border-white/10 rounded-xl px-3.5 py-2 shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center gap-3"
+        >
+          <span
+            id="simClockText"
+            class="mono tabular-nums text-xs sm:text-sm font-semibold text-slate-100 tracking-wide whitespace-nowrap"
+            >Qui, 19 Jun · 08:00</span
+          >
+          <span class="text-slate-600" aria-hidden="true">·</span>
+          <span
+            id="simPhaseLabel"
+            class="text-xs text-slate-300 whitespace-nowrap"
+            >Manhã</span
+          >
+        </div>
+      </div>
+
+      <div class="fixed top-4 right-4 flex items-center gap-2 pointer-events-auto">
+        <button
+          id="simPhoneToggleBtn"
+          type="button"
+          aria-expanded="false"
+          aria-label="Abrir ou fechar celular"
+          class="bg-[#0b0f17]/80 hover:bg-[#131a27] border border-white/15 rounded-xl px-3 py-2 text-xs font-medium text-slate-100 shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center gap-2 transition whitespace-nowrap shrink-0"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            class="w-4 h-4 stroke-current fill-none"
+            stroke-width="1.8"
+            aria-hidden="true"
+          >
+            <rect x="7" y="2.5" width="10" height="19" rx="2.2" />
+            <line x1="10.5" y1="18.2" x2="13.5" y2="18.2" stroke-linecap="round" />
+          </svg>
+          <span>Celular [C]</span>
+        </button>
+
+        <button
+          id="simPauseBtn"
+          type="button"
+          aria-label="Pausar simulação"
+          class="bg-[#0b0f17]/80 hover:bg-[#131a27] border border-white/15 rounded-xl px-3 py-2 text-xs font-medium text-slate-100 shadow-[0_8px_24px_rgba(0,0,0,0.45)] flex items-center gap-2 transition whitespace-nowrap shrink-0"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            class="w-4 h-4 fill-current"
+            aria-hidden="true"
+          >
+            <rect x="6" y="5" width="4" height="14" rx="1" />
+            <rect x="14" y="5" width="4" height="14" rx="1" />
+          </svg>
+          <span>Pausa [ESC]</span>
+        </button>
+      </div>
+
+      <div
+        class="fixed bottom-4 left-1/2 -translate-x-1/2 pointer-events-none bg-[#0b0f17]/80 border border-white/10 rounded-xl px-3.5 py-1.5 shadow-[0_8px_24px_rgba(0,0,0,0.45)] text-[11px] font-medium text-slate-200 whitespace-nowrap flex items-center gap-2"
+      >
+        <span><strong class="text-white">WASD</strong> Mover</span>
+        <span class="text-slate-500" aria-hidden="true">·</span>
+        <span><strong class="text-white">Scroll</strong> Zoom</span>
+        <span class="text-slate-500" aria-hidden="true">·</span>
+        <span><strong class="text-sky-300">C</strong> Celular</span>
+        <span class="text-slate-500" aria-hidden="true">·</span>
+        <span><strong class="text-rose-300">ESC</strong> Pausa</span>
+      </div>
+    </div>
+
+    <!-- Portrait Smartphone Screen (toggled with C) -->
+    <aside
+      id="simSmartphone"
+      data-sim-hud
+      aria-label="Celular da Personagem"
+      aria-hidden="true"
+      class="hidden nm-phone-panel nm-phone-hidden fixed right-5 bottom-14 z-30 w-[268px] h-[488px] sm:w-[288px] sm:h-[524px] max-h-[76vh] pointer-events-auto select-none"
+    >
+      <div
+        class="h-full w-full rounded-[34px] bg-[#0a0e16] border border-white/15 p-2.5 shadow-[0_24px_64px_rgba(0,0,0,0.82)] flex flex-col"
+      >
+        <div
+          class="h-full w-full rounded-[26px] bg-gradient-to-b from-[#0f172a] via-[#111827] to-[#090d16] border border-white/10 px-4 pt-3 pb-3 flex flex-col justify-between overflow-hidden"
+        >
+          <div>
+            <div class="flex items-center justify-between text-[11px] text-slate-300 mb-3">
+              <span
+                id="simPhoneStatusTime"
+                class="mono tabular-nums font-semibold"
+                >08:00</span
+              >
+              <div
+                class="w-14 h-3.5 rounded-full bg-black/70 border border-white/10"
+                aria-hidden="true"
+              ></div>
+              <svg
+                viewBox="0 0 24 24"
+                class="w-4 h-4 stroke-slate-300 fill-none"
+                stroke-width="1.8"
+                aria-hidden="true"
+              >
+                <rect x="2" y="7" width="16" height="10" rx="2" />
+                <rect x="4.5" y="9.5" width="9" height="5" rx="0.8" class="fill-slate-200 stroke-none" />
+                <line x1="20.5" y1="10" x2="20.5" y2="14" stroke-linecap="round" />
+              </svg>
+            </div>
+
+            <div class="pt-4 pb-5 text-center border-b border-white/10">
+              <p class="text-[11px] tracking-wider uppercase text-slate-400 mb-1">
+                Dispositivo Pessoal
+              </p>
+              <div
+                id="simPhoneBigTime"
+                class="mono tabular-nums text-4xl font-bold text-white tracking-tight"
+              >
+                08:00
+              </div>
+              <div
+                id="simPhoneDate"
+                class="text-xs text-slate-300 mt-1"
+              >
+                Qui, 19 Jun · 2031
+              </div>
+            </div>
+          </div>
+
+          <div class="my-auto py-4 text-center px-2">
+            <div
+              class="w-12 h-12 mx-auto mb-3 rounded-2xl bg-white/5 border border-white/10 flex items-center justify-center text-slate-200"
+              aria-hidden="true"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                class="w-6 h-6 stroke-current fill-none"
+                stroke-width="1.7"
+              >
+                <rect x="4" y="4" width="6" height="6" rx="1.5" />
+                <rect x="14" y="4" width="6" height="6" rx="1.5" />
+                <rect x="4" y="14" width="6" height="6" rx="1.5" />
+                <rect x="14" y="14" width="6" height="6" rx="1.5" />
+              </svg>
+            </div>
+            <h2 class="text-sm font-semibold text-white mb-1">
+              Tela em Retrato
+            </h2>
+            <p class="text-xs text-slate-400 leading-relaxed">
+              Espaço reservado para o smartphone da personagem e aplicativos da cidade.
+            </p>
+          </div>
+
+          <div class="pt-2 flex flex-col items-center gap-2.5">
+            <button
+              id="simPhoneCloseBtn"
+              type="button"
+              class="w-full py-2 px-4 rounded-xl text-xs font-medium text-slate-200 bg-white/10 hover:bg-white/15 border border-white/15 transition whitespace-nowrap"
+            >
+              Guardar Celular [C]
+            </button>
+            <div class="w-24 h-1 rounded-full bg-white/25" aria-hidden="true"></div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Pause Modal (ESC in Preview / Simulation) -->
+    <div
+      id="simPauseModal"
+      role="dialog"
+      aria-modal="true"
+      aria-hidden="true"
+      aria-labelledby="simPauseTitle"
+      class="nm-overlay-fade nm-overlay-hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+    >
+      <div
+        class="nm-modal-card w-full max-w-sm bg-[#0b0f17] border border-white/15 rounded-2xl p-6 shadow-[0_24px_64px_rgba(0,0,0,0.9)]"
+      >
+        <p
+          id="pauseModeLabel"
+          class="mono text-[11px] uppercase tracking-widest text-sky-300 mb-1"
+        >
+          Modo Preview
+        </p>
+        <h2 id="simPauseTitle" class="text-xl font-bold text-white mb-2">
+          Simulação Pausada
+        </h2>
+        <p class="text-xs text-slate-400 mb-5">
+          Horário da cidade:
+          <span id="pauseClockValue" class="mono tabular-nums text-slate-200 font-medium"
+            >Qui, 19 Jun · 08:00</span
+          >
+        </p>
+
+        <div class="flex flex-col gap-2.5">
+          <button
+            id="pauseResumeBtn"
+            type="button"
+            class="w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-slate-950 bg-slate-100 hover:bg-white transition active:scale-[0.99] whitespace-nowrap"
+          >
+            Retomar
+          </button>
+          <button
+            id="pauseExitPreviewBtn"
+            type="button"
+            class="w-full py-2.5 px-4 rounded-xl text-sm font-medium text-rose-200 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 transition active:scale-[0.99] whitespace-nowrap"
+          >
+            Encerrar Preview
+          </button>
+        </div>
       </div>
     </div>
 

@@ -9,6 +9,16 @@ import { WorldConfig } from "../world/world_config.js";
 import { NavigationNetwork, ArcSegment } from "../navigation/navigation_network.js";
 import { PedestrianNetwork } from "../navigation/pedestrian_network.js";
 import { TrafficSignalNeuralController } from "../systems/traffic_signal_manager.js";
+import {
+  GAME_MODES,
+  createInitialModeState,
+  enterPreviewState,
+  toggleSmartphoneState,
+  openPauseState,
+  resumeFromPauseState,
+  exitPreviewState,
+  formatCleanClock,
+} from "./game_modes.js";
 
 test("GAME_META and CONSTANTS preserve architectural invariants", () => {
   const c = CONSTANTS as Record<string, any>;
@@ -140,4 +150,50 @@ test("WorldConfig.createAsync builds full modular city topology deterministicall
     dummyCtrl.update(2.0, sensors);
     assert.equal(dummyCtrl.getLightForAxis(0), "GREEN");
   }
+});
+
+test("Preview mode, smartphone toggle, pause, and exit transitions behave deterministically", () => {
+  const initial = createInitialModeState();
+  assert.equal(initial.gameMode, GAME_MODES.TEST);
+
+  // Smartphone does not open in test mode
+  assert.equal(toggleSmartphoneState(initial).isSmartphoneOpen, false);
+
+  // Enter preview stores prior debug/physics state
+  const preview = enterPreviewState(initial, true, false, 1.5);
+  assert.equal(preview.gameMode, GAME_MODES.PREVIEW);
+  assert.equal(preview.prevTestDebugEnabled, true);
+  assert.equal(preview.prevTestPhysicsEnabled, false);
+  assert.equal(preview.isPaused, false);
+
+  // Toggle smartphone ON and OFF with C in preview mode
+  const phoneOn = toggleSmartphoneState(preview);
+  assert.equal(phoneOn.isSmartphoneOpen, true);
+  const phoneOff = toggleSmartphoneState(phoneOn);
+  assert.equal(phoneOff.isSmartphoneOpen, false);
+
+  // Opening pause freezes timeScale and blocks smartphone toggle
+  const paused = openPauseState(phoneOn, 1.5);
+  assert.equal(paused.isPaused, true);
+  assert.equal(paused.prePauseTimeScale, 1.5);
+  assert.equal(toggleSmartphoneState(paused).isSmartphoneOpen, true);
+
+  // Resume restores saved timeScale
+  const resumed = resumeFromPauseState(paused);
+  assert.equal(resumed.nextState.isPaused, false);
+  assert.equal(resumed.restoredTimeScale, 1.5);
+
+  // Exit preview returns to TEST mode and exposes saved debug/physics flags
+  const exited = exitPreviewState(paused);
+  assert.equal(exited.nextState.gameMode, GAME_MODES.TEST);
+  assert.equal(exited.nextState.isPaused, false);
+  assert.equal(exited.nextState.isSmartphoneOpen, false);
+  assert.equal(exited.restoreDebug, true);
+  assert.equal(exited.restorePhysics, false);
+  assert.equal(exited.restoreTimeScale, 1.5);
+
+  assert.equal(
+    formatCleanClock({ dayOfWeek: 4, day: 19, month: 6, hour: 8, minute: 5 }),
+    "Qui, 19 Jun · 08:05",
+  );
 });

@@ -19,6 +19,17 @@ import { AudioEngine } from "../audio/audio_engine.js";
 import { AudioControlPanel } from "../ui/audio_panel.js";
 import { WorldAudioDirector } from "../audio/world_audio_director.js";
 import { MainMenuController } from "../ui/main_menu.js";
+import {
+  GAME_MODES,
+  isSimulationStyleMode,
+  createInitialModeState,
+  enterPreviewState,
+  toggleSmartphoneState,
+  openPauseState,
+  resumeFromPauseState,
+  exitPreviewState,
+  formatCleanClock,
+} from "./game_modes.js";
 
 export class GameCore {
   constructor() {
@@ -44,6 +55,7 @@ export class GameCore {
     this.isGameActive = false;
     this.isLoadingWorld = false;
     this._loopRunning = false;
+    this.modeState = createInitialModeState();
 
     this.hudAccumulator = 0;
     this.HUD_INTERVAL = 0.1;
@@ -60,6 +72,24 @@ export class GameCore {
       inspectorTitle: document.getElementById("inspectorTitle"),
       inspectorBody: document.getElementById("inspectorBody"),
     };
+    this.simHudEls = {
+      root: document.getElementById("simHudRoot"),
+      clockText: document.getElementById("simClockText"),
+      phaseLabel: document.getElementById("simPhaseLabel"),
+      phone: document.getElementById("simSmartphone"),
+      phoneToggleBtn: document.getElementById("simPhoneToggleBtn"),
+      phoneStatusTime: document.getElementById("simPhoneStatusTime"),
+      phoneBigTime: document.getElementById("simPhoneBigTime"),
+      phoneDate: document.getElementById("simPhoneDate"),
+      phoneCloseBtn: document.getElementById("simPhoneCloseBtn"),
+      pauseBtn: document.getElementById("simPauseBtn"),
+      pauseModal: document.getElementById("simPauseModal"),
+      pauseModeLabel: document.getElementById("pauseModeLabel"),
+      pauseClockValue: document.getElementById("pauseClockValue"),
+      pauseResumeBtn: document.getElementById("pauseResumeBtn"),
+      pauseExitPreviewBtn: document.getElementById("pauseExitPreviewBtn"),
+    };
+    this._needsPausedRedraw = false;
 
     this.console = new EngineConsole();
     this.environment = new Environment(this.console);
@@ -77,6 +107,8 @@ export class GameCore {
     this.setupResize();
     this.terminal = new CommandTerminal(this, this.console);
     this.leftCtrlPressed = false;
+    this._bindSharedInputHygiene();
+    this.testModeBindEvents();
     this.bindEvents();
 
     this._boundLoop = (t) => this.loop(t);
@@ -89,13 +121,14 @@ export class GameCore {
     this.mainMenu.hideMenu();
     await this.loadWorldAsync(seed);
 
-    document.querySelectorAll("[data-game-hud]").forEach((el) => {
-      el.classList.remove("hidden");
-    });
+    this.canvas.classList.remove("hidden");
+    this.modeState = createInitialModeState();
+    this.syncModeUI();
 
     window.dispatchEvent(new Event("resize"));
     this.isGameActive = true;
     document.body.dataset.state = "playing";
+    document.body.dataset.mode = GAME_MODES.TEST;
     this.lastTime = performance.now();
     this.lastRenderTime = this.lastTime;
 
@@ -244,7 +277,7 @@ export class GameCore {
     );
   }
 
-  setPlayerPhysicsMode(enabled) {
+  setPlayerPhysicsMode(enabled, { silent = false } = {}) {
     this.player.setPhysicsEnabled(enabled);
     const btn = document.getElementById("togglePlayerPhysicsBtn");
     const badge = document.getElementById("playerBodyBadge");
@@ -264,15 +297,212 @@ export class GameCore {
         ? "mono text-[10px] text-emerald-300"
         : "mono text-[10px] text-slate-400";
     }
-    this.showToast(
-      enabled
-        ? "Player com Física ATIVADA (Aparência corporal ativa)"
-        : "Player em modo Pino (Sem colisão)",
+    if (!silent) {
+      this.showToast(
+        enabled
+          ? "Player com Física ATIVADA (Aparência corporal ativa)"
+          : "Player em modo Pino (Sem colisão)",
+      );
+      this.console.log(
+        "INFO",
+        `Modo do Player alterado: ${enabled ? "Física + Aparência Corporal Ativa" : "Pino (Sem Física/Colisão)"}`,
+      );
+    }
+  }
+
+  enterPreviewMode() {
+    if (
+      !this.isGameActive ||
+      this.isLoadingWorld ||
+      this.modeState.gameMode === GAME_MODES.PREVIEW
+    ) {
+      return;
+    }
+
+    const prevDebug = this.renderer
+      ? Boolean(this.renderer.debugLayers.enabled)
+      : false;
+    const prevPhysics = Boolean(this.player.physicsEnabled);
+
+    this.modeState = enterPreviewState(
+      this.modeState,
+      prevDebug,
+      prevPhysics,
+      this.timeScale,
     );
+
+    if (this.terminal && this.terminal.isOpen) this.terminal.close();
+    if (this.console && this.console.isOpen) this.console.close();
+    if (this.audioPanel && this.audioPanel.isOpen) this.audioPanel.close();
+    if (this.renderer) {
+      this.renderer.tapeMeasure.pointA = null;
+      this.renderer.tapeMeasure.pointB = null;
+      this.renderer.tapeMeasure.hoverWorld = null;
+    }
+    this.setInspectedVehicle(null);
+    this.setDebugEnabled(false);
+    this.setPlayerPhysicsMode(true, { silent: true });
+
+    this.player.keys.clear();
+    this.leftCtrlPressed = false;
+    if (document.activeElement && document.activeElement.blur) {
+      document.activeElement.blur();
+    }
+
+    this.syncModeUI();
+    this.updateHUD();
+    document.body.dataset.state = "playing";
+    document.body.dataset.mode = GAME_MODES.PREVIEW;
+
     this.console.log(
       "INFO",
-      `Modo do Player alterado: ${enabled ? "Física + Aparência Corporal Ativa" : "Pino (Sem Física/Colisão)"}`,
+      "Preview da HUD e mecânicas iniciado (ESC para pausar/encerrar, C para celular).",
     );
+  }
+
+  syncModeUI() {
+    const isSim = isSimulationStyleMode(this.modeState.gameMode);
+    document.querySelectorAll("[data-game-hud]").forEach((el) => {
+      el.classList.toggle("hidden", isSim);
+    });
+    document.querySelectorAll("[data-sim-hud]").forEach((el) => {
+      el.classList.toggle("hidden", !isSim);
+    });
+    this.syncSmartphoneDOM();
+    this.syncPauseModalDOM();
+  }
+
+  syncSmartphoneDOM() {
+    const phone = this.simHudEls.phone;
+    const btn = this.simHudEls.phoneToggleBtn;
+    if (!phone) return;
+    const isVisible =
+      isSimulationStyleMode(this.modeState.gameMode) &&
+      this.modeState.isSmartphoneOpen;
+    phone.classList.toggle("nm-phone-hidden", !isVisible);
+    phone.setAttribute("aria-hidden", isVisible ? "false" : "true");
+    if (btn) {
+      btn.setAttribute("aria-expanded", isVisible ? "true" : "false");
+    }
+  }
+
+  syncPauseModalDOM() {
+    const modal = this.simHudEls.pauseModal;
+    if (!modal) return;
+    const isOpen =
+      isSimulationStyleMode(this.modeState.gameMode) &&
+      this.modeState.isPaused;
+    modal.classList.toggle("nm-overlay-hidden", !isOpen);
+    modal.setAttribute("aria-hidden", isOpen ? "false" : "true");
+    if (this.simHudEls.pauseModeLabel) {
+      this.simHudEls.pauseModeLabel.textContent =
+        this.modeState.gameMode === GAME_MODES.PREVIEW
+          ? "Modo Preview"
+          : "Simulação";
+    }
+    if (this.simHudEls.pauseExitPreviewBtn) {
+      this.simHudEls.pauseExitPreviewBtn.textContent =
+        this.modeState.gameMode === GAME_MODES.PREVIEW
+          ? "Encerrar Preview"
+          : "Voltar ao Menu Principal";
+    }
+    if (isOpen && this.simHudEls.pauseClockValue && this.timeSystem) {
+      this.simHudEls.pauseClockValue.textContent = formatCleanClock(
+        this.timeSystem.getSnapshot(),
+      );
+    }
+  }
+
+  toggleSmartphone(forceState = null) {
+    if (
+      !this.isGameActive ||
+      this.isLoadingWorld ||
+      !isSimulationStyleMode(this.modeState.gameMode) ||
+      this.modeState.isPaused
+    ) {
+      return;
+    }
+    this.modeState =
+      forceState === null
+        ? toggleSmartphoneState(this.modeState)
+        : { ...this.modeState, isSmartphoneOpen: Boolean(forceState) };
+
+    if (this.audio) {
+      this.audio.unlock();
+      this.audio.playProcedural("ui_click", "UI");
+    }
+    this.syncSmartphoneDOM();
+    this.updateHUD();
+  }
+
+  openPauseModal() {
+    if (
+      !this.isGameActive ||
+      this.isLoadingWorld ||
+      !isSimulationStyleMode(this.modeState.gameMode) ||
+      this.modeState.isPaused
+    ) {
+      return;
+    }
+    this.modeState = openPauseState(this.modeState, this.timeScale);
+    this.timeScale = 0;
+    this._needsPausedRedraw = true;
+    this.player.keys.clear();
+    this.leftCtrlPressed = false;
+    if (this.audio && this.audio.ctx && this.audio.ctx.state === "running") {
+      this.audio.ctx.suspend().catch(() => {});
+    }
+    document.body.dataset.state = "paused";
+    this.syncPauseModalDOM();
+    if (this.simHudEls.pauseResumeBtn) {
+      this.simHudEls.pauseResumeBtn.focus();
+    }
+  }
+
+  resumeSimulation() {
+    if (!this.modeState.isPaused) return;
+    const { nextState, restoredTimeScale } = resumeFromPauseState(
+      this.modeState,
+    );
+    this.modeState = nextState;
+    this.timeScale = restoredTimeScale;
+    if (this.audio && this.audio.ctx && this.audio.ctx.state === "suspended") {
+      this.audio.ctx.resume().catch(() => {});
+    }
+    document.body.dataset.state = "playing";
+    this.syncPauseModalDOM();
+    this.lastTime = performance.now();
+    this.lastRenderTime = this.lastTime;
+    if (this.canvas && this.canvas.focus) {
+      this.canvas.focus();
+    }
+  }
+
+  exitPreviewMode() {
+    if (this.modeState.gameMode !== GAME_MODES.PREVIEW) return;
+    const {
+      nextState,
+      restoreDebug,
+      restorePhysics,
+      restoreTimeScale,
+    } = exitPreviewState(this.modeState);
+
+    this.modeState = nextState;
+    this.timeScale = restoreTimeScale;
+    this.player.keys.clear();
+    this.leftCtrlPressed = false;
+    if (this.audio && this.audio.ctx && this.audio.ctx.state === "suspended") {
+      this.audio.ctx.resume().catch(() => {});
+    }
+
+    this.setDebugEnabled(restoreDebug);
+    this.setPlayerPhysicsMode(restorePhysics, { silent: true });
+    this.syncModeUI();
+    document.body.dataset.state = "playing";
+    document.body.dataset.mode = GAME_MODES.TEST;
+    this.lastTime = performance.now();
+    this.lastRenderTime = this.lastTime;
+    this.showToast("Preview encerrado — Modo Teste restaurado");
   }
 
   setupResize() {
@@ -284,6 +514,7 @@ export class GameCore {
       this.canvas.height = Math.floor(this.height * dpr);
       const ctx = this.canvas.getContext("2d", { alpha: false });
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this._needsPausedRedraw = true;
     };
     updateSize();
     window.addEventListener("resize", updateSize);
@@ -509,6 +740,8 @@ export class GameCore {
   }
 
   fixedUpdate(fixedDt) {
+    if (this.modeState.isPaused) return;
+
     this.player.update(
       fixedDt,
       this.camera.zoom,
@@ -615,9 +848,146 @@ export class GameCore {
     }
   }
 
+  _bindSharedInputHygiene() {
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "ControlLeft") {
+        this.leftCtrlPressed = true;
+      }
+    });
+
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "ControlLeft") {
+        this.leftCtrlPressed = false;
+      }
+      this.player.keys.delete(e.code);
+    });
+
+    window.addEventListener("blur", () => {
+      this.leftCtrlPressed = false;
+      this.player.keys.clear();
+    });
+  }
+
   bindEvents() {
+    // Eventos dedicados ao modo normal de jogo / preview da simulação (HUD limpa)
+    window.addEventListener("keydown", (e) => {
+      if (
+        !this.isGameActive ||
+        this.isLoadingWorld ||
+        !isSimulationStyleMode(this.modeState.gameMode)
+      ) {
+        return;
+      }
+
+      const activeTag = document.activeElement
+        ? document.activeElement.tagName
+        : "";
+      const isTypingInInput =
+        activeTag === "INPUT" || activeTag === "TEXTAREA";
+      if (isTypingInInput) return;
+
+      if (e.key === "Escape" && !e.repeat) {
+        e.preventDefault();
+        if (this.modeState.isPaused) {
+          this.resumeSimulation();
+        } else {
+          this.openPauseModal();
+        }
+        return;
+      }
+
+      if (this.modeState.isPaused) return;
+
+      if (
+        e.code === "KeyC" &&
+        !e.shiftKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey &&
+        !e.repeat
+      ) {
+        e.preventDefault();
+        this.toggleSmartphone();
+        return;
+      }
+
+      this.player.keys.add(e.code);
+    });
+
+    this.canvas.addEventListener(
+      "wheel",
+      (e) => {
+        if (
+          !this.isGameActive ||
+          this.isLoadingWorld ||
+          !isSimulationStyleMode(this.modeState.gameMode) ||
+          this.modeState.isPaused
+        ) {
+          return;
+        }
+        e.preventDefault();
+        const rawDelta =
+          Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+        if (rawDelta === 0) return;
+        const factor = rawDelta > 0 ? 0.85 : 1.18;
+        this.camera.setZoom(this.camera.targetZoom * factor);
+      },
+      { passive: false },
+    );
+
+    if (this.simHudEls.phoneToggleBtn) {
+      this.simHudEls.phoneToggleBtn.addEventListener("click", (e) => {
+        e.currentTarget.blur();
+        this.toggleSmartphone();
+      });
+    }
+
+    if (this.simHudEls.phoneCloseBtn) {
+      this.simHudEls.phoneCloseBtn.addEventListener("click", (e) => {
+        e.currentTarget.blur();
+        this.toggleSmartphone(false);
+      });
+    }
+
+    if (this.simHudEls.pauseBtn) {
+      this.simHudEls.pauseBtn.addEventListener("click", (e) => {
+        e.currentTarget.blur();
+        this.openPauseModal();
+      });
+    }
+
+    if (this.simHudEls.pauseResumeBtn) {
+      this.simHudEls.pauseResumeBtn.addEventListener("click", (e) => {
+        e.currentTarget.blur();
+        this.resumeSimulation();
+      });
+    }
+
+    if (this.simHudEls.pauseExitPreviewBtn) {
+      this.simHudEls.pauseExitPreviewBtn.addEventListener("click", (e) => {
+        e.currentTarget.blur();
+        this.exitPreviewMode();
+      });
+    }
+
+    if (this.simHudEls.pauseModal) {
+      this.simHudEls.pauseModal.addEventListener("click", (e) => {
+        if (e.target === this.simHudEls.pauseModal) {
+          this.resumeSimulation();
+        }
+      });
+    }
+  }
+
+  testModeBindEvents() {
     this.canvas.addEventListener("mousemove", (e) => {
-      if (!this.isGameActive || this.isLoadingWorld) return;
+      if (
+        !this.isGameActive ||
+        this.isLoadingWorld ||
+        this.modeState.gameMode !== GAME_MODES.TEST
+      ) {
+        return;
+      }
       const tm = this.renderer.tapeMeasure;
       if (tm.pointA && !tm.pointB) {
         tm.hoverWorld = this.screenToWorld(e.clientX, e.clientY);
@@ -626,7 +996,13 @@ export class GameCore {
 
     this.canvas.addEventListener("contextmenu", (e) => {
       e.preventDefault();
-      if (!this.isGameActive || this.isLoadingWorld) return;
+      if (
+        !this.isGameActive ||
+        this.isLoadingWorld ||
+        this.modeState.gameMode !== GAME_MODES.TEST
+      ) {
+        return;
+      }
       const tm = this.renderer.tapeMeasure;
       const worldPt = this.screenToWorld(e.clientX, e.clientY);
       if (!tm.pointA) {
@@ -644,11 +1020,13 @@ export class GameCore {
     });
 
     window.addEventListener("keydown", (e) => {
-      if (e.code === "ControlLeft") {
-        this.leftCtrlPressed = true;
+      if (
+        !this.isGameActive ||
+        this.isLoadingWorld ||
+        this.modeState.gameMode !== GAME_MODES.TEST
+      ) {
+        return;
       }
-
-      if (!this.isGameActive || this.isLoadingWorld) return;
 
       const activeTag = document.activeElement
         ? document.activeElement.tagName
@@ -718,20 +1096,14 @@ export class GameCore {
       this.player.keys.add(e.code);
     });
 
-    window.addEventListener("keyup", (e) => {
-      if (e.code === "ControlLeft") {
-        this.leftCtrlPressed = false;
-      }
-      this.player.keys.delete(e.code);
-    });
-
-    window.addEventListener("blur", () => {
-      this.leftCtrlPressed = false;
-      this.player.keys.clear();
-    });
-
     this.canvas.addEventListener("click", (e) => {
-      if (!this.isGameActive || this.isLoadingWorld) return;
+      if (
+        !this.isGameActive ||
+        this.isLoadingWorld ||
+        this.modeState.gameMode !== GAME_MODES.TEST
+      ) {
+        return;
+      }
       const { x: wx, y: wy } = this.screenToWorld(e.clientX, e.clientY);
 
       let closest = null;
@@ -769,7 +1141,13 @@ export class GameCore {
     this.canvas.addEventListener(
       "wheel",
       (e) => {
-        if (!this.isGameActive || this.isLoadingWorld) return;
+        if (
+          !this.isGameActive ||
+          this.isLoadingWorld ||
+          this.modeState.gameMode !== GAME_MODES.TEST
+        ) {
+          return;
+        }
         e.preventDefault();
         const rawDelta =
           Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
@@ -792,7 +1170,13 @@ export class GameCore {
     );
 
     this.canvas.addEventListener("mousedown", (e) => {
-      if (!this.isGameActive || this.isLoadingWorld) return;
+      if (
+        !this.isGameActive ||
+        this.isLoadingWorld ||
+        this.modeState.gameMode !== GAME_MODES.TEST
+      ) {
+        return;
+      }
       if (e.button === 1) {
         e.preventDefault();
         this.resetView();
@@ -961,6 +1345,14 @@ export class GameCore {
       .addEventListener("click", () => {
         this.setPlayerPhysicsMode(!this.player.physicsEnabled);
       });
+
+    const enterPreviewBtn = document.getElementById("enterPreviewBtn");
+    if (enterPreviewBtn) {
+      enterPreviewBtn.addEventListener("click", (e) => {
+        e.currentTarget.blur();
+        this.enterPreviewMode();
+      });
+    }
   }
 
   showToast(msg) {
@@ -985,6 +1377,45 @@ export class GameCore {
         this.hudEls.dateTime,
         `${tSnap.formattedFull}${phaseSuffix}`,
       );
+
+      if (isSimulationStyleMode(this.modeState.gameMode)) {
+        const cleanClock = formatCleanClock(tSnap);
+        const hm = `${String(tSnap.hour).padStart(2, "0")}:${String(tSnap.minute).padStart(2, "0")}`;
+        if (this.simHudEls.clockText) {
+          this._setHudText("simClock", this.simHudEls.clockText, cleanClock);
+        }
+        if (this.simHudEls.phaseLabel && this.environment) {
+          this._setHudText(
+            "simPhase",
+            this.simHudEls.phaseLabel,
+            this.environment.phaseLabel,
+          );
+        }
+        if (this.simHudEls.phoneStatusTime) {
+          this._setHudText(
+            "simPhoneStatus",
+            this.simHudEls.phoneStatusTime,
+            hm,
+          );
+        }
+        if (this.simHudEls.phoneBigTime) {
+          this._setHudText("simPhoneBig", this.simHudEls.phoneBigTime, hm);
+        }
+        if (this.simHudEls.phoneDate) {
+          this._setHudText(
+            "simPhoneDate",
+            this.simHudEls.phoneDate,
+            `${tSnap.dayNameShort || "Dia"}, ${String(tSnap.day).padStart(2, "0")}/${String(tSnap.month).padStart(2, "0")}/${tSnap.year}`,
+          );
+        }
+        if (this.modeState.isPaused && this.simHudEls.pauseClockValue) {
+          this._setHudText(
+            "simPauseClock",
+            this.simHudEls.pauseClockValue,
+            cleanClock,
+          );
+        }
+      }
 
       const activeEvents = this.timeSystem.getActiveEvents();
       let eventLabel = "Nenhuma";
@@ -1045,6 +1476,17 @@ export class GameCore {
   loop(now) {
     if (!this.isGameActive || this.isLoadingWorld) {
       this.lastTime = now;
+      requestAnimationFrame(this._boundLoop);
+      return;
+    }
+
+    if (this.modeState.isPaused) {
+      if (this._needsPausedRedraw && this.renderer && this.chunkManager) {
+        this._needsPausedRedraw = false;
+        this.renderer.render(this.width, this.height);
+      }
+      this.lastTime = now;
+      this.lastRenderTime = now;
       requestAnimationFrame(this._boundLoop);
       return;
     }
