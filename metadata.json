@@ -1,8 +1,0 @@
-{
-  "name": "Nas Margens",
-  "description": "Simulador urbano procedural 2.5D com geração por semente, malha viária hierárquica, IA de tráfego e pedestres, rede elétrica, ciclo dia/noite e áudio espacial.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
-}
